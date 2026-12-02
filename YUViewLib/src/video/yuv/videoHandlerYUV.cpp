@@ -46,6 +46,7 @@
 
 #include <common/Formatting.h>
 #include <common/Functions.h>
+#include <limits>
 #include <common/FunctionsGui.h>
 #include <common/InfoItemAndData.h>
 #include <common/TypedefQtDeprecated.h>
@@ -1882,6 +1883,12 @@ inline void YUVPlaneToRGB_411(const int            w,
   }
 }
 
+bool displaysStackedComponents(const PixelFormatYUV &format, const ConversionSettings &settings)
+{
+  return settings.componentDisplayMode == ComponentDisplayMode::DisplayStacked &&
+         format.getSubsampling() != Subsampling::YUV_400;
+}
+
 bool convertYUVPlanarToRGB(const QByteArray         &sourceBuffer,
                            uchar                    *targetBuffer,
                            const Size                curFrameSize,
@@ -1930,6 +1937,22 @@ bool convertYUVPlanarToRGB(const QByteArray         &sourceBuffer,
 
   // A pointer to the output
   unsigned char *restrict dst = targetBuffer;
+
+  if (displaysStackedComponents(format, conversionSettings))
+  {
+    auto planeSettings = conversionSettings;
+    const auto planeBytes = size_t(w) * h * 4;
+    for (const auto plane : {ComponentDisplayMode::DisplayY,
+                             ComponentDisplayMode::DisplayCb,
+                             ComponentDisplayMode::DisplayCr})
+    {
+      planeSettings.componentDisplayMode = plane;
+      if (!convertYUVPlanarToRGB(sourceBuffer, dst, curFrameSize, format, planeSettings))
+        return false;
+      dst += planeBytes;
+    }
+    return true;
+  }
 
   if (component != ComponentDisplayMode::DisplayAll ||
       format.getSubsampling() == Subsampling::YUV_400)
@@ -2272,7 +2295,7 @@ void convertYUVToImage(const QByteArray         &sourceBuffer,
                        QImage                   &outputImage,
                        const PixelFormatYUV     &yuvFormat,
                        const Size               &curFrameSize,
-                       const ConversionSettings &conversionSettings)
+                       const ConversionSettings conversionSettings)
 {
   if (!yuvFormat.canConvertToRGB(curFrameSize) || sourceBuffer.isEmpty())
   {
@@ -2287,7 +2310,14 @@ void convertYUVToImage(const QByteArray         &sourceBuffer,
   // (each 8 bit). Internally, this is how QImage allocates the number of bytes per line (with depth
   // = 32): const int bytes_per_line = ((width * depth + 31) >> 5) << 2; // bytes per scanline (must
   // be multiple of 4)
-  auto qFrameSize          = QSize(int(curFrameSize.width), int(curFrameSize.height));
+  const unsigned planeCount = displaysStackedComponents(yuvFormat, conversionSettings) ? 3 : 1;
+  if (curFrameSize.width > unsigned(std::numeric_limits<int>::max()) ||
+      curFrameSize.height > unsigned(std::numeric_limits<int>::max()) / planeCount)
+  {
+    outputImage = QImage();
+    return;
+  }
+  const auto qFrameSize = QSize(int(curFrameSize.width), int(curFrameSize.height * planeCount));
   auto platformImageFormat = functionsGui::platformImageFormat(yuvFormat.hasAlpha());
   if (is_Q_OS_WIN || is_Q_OS_MAC)
     outputImage = QImage(qFrameSize, platformImageFormat);
@@ -2299,6 +2329,9 @@ void convertYUVToImage(const QByteArray         &sourceBuffer,
     else
       outputImage = QImage(qFrameSize, QImage::Format_RGB32);
   }
+
+  if (outputImage.isNull())
+    return;
 
   // Check the image buffer size before we write to it
 #if QT_VERSION < QT_VERSION_CHECK(5, 10, 0)
@@ -2408,6 +2441,13 @@ unsigned videoHandlerYUV::getCachingFrameSize() const
 void videoHandlerYUV::loadValues(Size newFramesize, const QString &)
 {
   this->setFrameSize(newFramesize);
+}
+
+Size videoHandlerYUV::getDisplaySize() const
+{
+  return displaysStackedComponents(srcPixelFormat, conversionSettings)
+           ? Size(frameSize.width, frameSize.height * 3)
+           : frameSize;
 }
 
 void videoHandlerYUV::drawFrame(QPainter *painter,
@@ -2668,6 +2708,7 @@ void videoHandlerYUV::slotYUVControlChanged()
     // Emit that this item needs redraw and the cache needs updating.
     this->currentImageIndex       = -1;
     this->currentImage_frameIndex = -1;
+    this->doubleBufferImageFrameIndex = -1;
     this->setCacheInvalid();
     emit signalHandlerChanged(true, RECACHE_CLEAR);
   }
@@ -2723,7 +2764,14 @@ QStringPairList videoHandlerYUV::getPixelValues(const QPoint             &pixelP
     yuv_t thisValue  = getPixelValue(pixelPos);
     yuv_t otherValue = yuvItem2->getPixelValue(pixelPos);
 
-    // For difference items, we support difference bit depths for the two items.
+    if (!item2 && displaysStackedComponents(srcPixelFormat, conversionSettings))
+  {
+    if (currentImageIndex == frameIdx)
+      drawStackedPixelValues(painter, videoRect, zoomFactor);
+    return;
+  }
+
+  // For difference items, we support difference bit depths for the two items.
     // If the bit depth is different, we scale to value with the lower bit depth to the higher bit
     // depth and calculate the difference there. These values are only needed for difference values
     const unsigned bps_in[2] = {srcPixelFormat.getBitsPerSample(),
@@ -2770,10 +2818,18 @@ QStringPairList videoHandlerYUV::getPixelValues(const QPoint             &pixelP
     if (currentFrameRawData_frameIndex != frameIdx)
       return QStringPairList();
 
-    if (pixelPos.x() < 0 || pixelPos.x() >= width || pixelPos.y() < 0 || pixelPos.y() >= height)
+    if (pixelPos.x() < 0 || pixelPos.x() >= width ||
+        pixelPos.y() < 0 || unsigned(pixelPos.y()) >= getDisplaySize().height)
       return QStringPairList();
 
-    const yuv_t value = getPixelValue(pixelPos);
+    const yuv_t value = getPixelValue(QPoint(pixelPos.x(), pixelPos.y() % height));
+    if (displaysStackedComponents(srcPixelFormat, conversionSettings))
+    {
+      const auto plane = pixelPos.y() / height;
+      const int sample = plane == 0 ? value.Y : plane == 1 ? value.U : value.V;
+      const int zero = showPixelValuesAsDiff ? 1 << (srcPixelFormat.getBitsPerSample() - 1) : 0;
+      return {{QStringLiteral("YUV").mid(plane, 1), QString::number(sample - zero, formatBase)}};
+    }
 
     if (showPixelValuesAsDiff)
     {
@@ -2812,6 +2868,44 @@ QStringPairList videoHandlerYUV::getPixelValues(const QPoint             &pixelP
  * the position where they are assumed. So also chroma shifts and subsampling modes are drawn
  * correctly.
  */
+void videoHandlerYUV::drawStackedPixelValues(QPainter *painter,
+                                              const QRect &videoRect,
+                                              double zoomFactor) const
+{
+  const auto visible = painter->worldTransform().inverted().mapRect(QRectF(painter->viewport()))
+                         .intersected(QRectF(videoRect));
+  if (visible.isEmpty())
+    return;
+
+  const auto displaySize = getDisplaySize();
+  const int xMin = int((visible.left() - videoRect.left()) / zoomFactor);
+  const int yMin = int((visible.top() - videoRect.top()) / zoomFactor);
+  const int xMax = std::min(int((visible.right() - videoRect.left()) / zoomFactor),
+                            int(displaySize.width) - 1);
+  const int yMax = std::min(int((visible.bottom() - videoRect.top()) / zoomFactor),
+                            int(displaySize.height) - 1);
+  const int formatBase = settings.value("ShowPixelValuesHex").toBool() ? 16 : 10;
+  const int zero = showPixelValuesAsDiff ? 1 << (srcPixelFormat.getBitsPerSample() - 1) : 0;
+
+  painter->save();
+  for (int y = yMin; y <= yMax; ++y)
+  {
+    const int plane = y / int(frameSize.height);
+    for (int x = xMin; x <= xMax; ++x)
+    {
+      const auto value = getPixelValue(QPoint(x, y % int(frameSize.height)));
+      const int sample = plane == 0 ? value.Y : plane == 1 ? value.U : value.V;
+      painter->setPen(isPixelDark(QPoint(x, y)) ? Qt::white : Qt::black);
+      const QRectF pixelRect(videoRect.left() + x * zoomFactor,
+                             videoRect.top() + y * zoomFactor,
+                             zoomFactor,
+                             zoomFactor);
+      painter->drawText(pixelRect, Qt::AlignCenter, QString::number(sample - zero, formatBase));
+    }
+  }
+  painter->restore();
+}
+
 void videoHandlerYUV::drawPixelValues(QPainter     *painter,
                                       const int     frameIdx,
                                       const QRect  &videoRect,
@@ -3862,6 +3956,8 @@ void videoHandlerYUV::savePlaylist(YUViewDomElement &element) const
 {
   FrameHandler::savePlaylist(element);
   element.appendProperiteChild("pixelFormat", this->getRawPixelFormatYUVName());
+  element.appendProperiteChild("componentDisplayMode",
+    ComponentDisplayModeMapper.getName(this->conversionSettings.componentDisplayMode));
 
   auto ml = this->conversionSettings.mathParameters.at(Component::Luma);
   element.appendProperiteChild("math.luma.scale", QString::number(ml.scale));
@@ -3882,6 +3978,9 @@ void videoHandlerYUV::loadPlaylist(const YUViewDomElement &element)
 
   auto sourcePixelFormat = element.findChildValue("pixelFormat");
   this->setPixelFormatYUVByName(sourcePixelFormat);
+  if (const auto mode = ComponentDisplayModeMapper.getValue(
+        element.findChildValue("componentDisplayMode").toStdString()))
+    this->conversionSettings.componentDisplayMode = *mode;
 
   auto lumaScale = element.findChildValue("math.luma.scale");
   if (!lumaScale.isEmpty())

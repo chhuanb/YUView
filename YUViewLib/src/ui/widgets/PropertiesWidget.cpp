@@ -33,6 +33,47 @@
 #include "PropertiesWidget.h"
 
 #include "playlistitem/playlistItem.h"
+#include "video/FrameHandler.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QSpinBox>
+#include <typeinfo>
+
+namespace
+{
+
+template <typename Editor, typename Value, typename Signal, typename Setter>
+void linkValueEditor(QWidget *source,
+                     QWidget *target,
+                     Signal signal,
+                     Setter setter,
+                     QVector<QMetaObject::Connection> &connections)
+{
+  for (auto editor : source->findChildren<Editor *>())
+  {
+    if (editor->objectName().isEmpty())
+      continue;
+    if (auto peer = target->findChild<Editor *>(editor->objectName()))
+      connections.append(QObject::connect(editor, signal, peer, [peer, setter](Value value) {
+        if (peer->isEnabled())
+          (peer->*setter)(value);
+      }));
+  }
+}
+
+bool haveCompatibleFileProperties(playlistItem *first, playlistItem *second)
+{
+  if (!second || first == second || !second->properties().isFileSource ||
+      typeid(*first) != typeid(*second))
+    return false;
+  const auto firstHandler = first->getFrameHandler();
+  const auto secondHandler = second->getFrameHandler();
+  return firstHandler && secondHandler ? typeid(*firstHandler) == typeid(*secondHandler)
+                                       : firstHandler == secondHandler;
+}
+
+} // namespace
 
 /* The file info group box can display information on a file (or any other display object).
  * If you provide a list of QString tuples, this class will fill a grid layout with the
@@ -50,7 +91,9 @@ PropertiesWidget::PropertiesWidget(QWidget *parent) : QWidget(parent), topLayout
 
 void PropertiesWidget::currentSelectedItemsChanged(playlistItem *item1, playlistItem *)
 {
-  // The properties are always just shown for the first item
+  for (const auto &connection : editorConnections)
+    disconnect(connection);
+  editorConnections.clear();
   if (parentWidget())
   {
     if (item1)
@@ -61,20 +104,55 @@ void PropertiesWidget::currentSelectedItemsChanged(playlistItem *item1, playlist
 
   if (item1)
   {
-    // Show the properties widget of the first selection
-    QWidget *propertiesWidget = item1->getPropertiesWidget();
-
-    if (stack.indexOf(propertiesWidget) == -1)
-      // The properties widget was just created and is not in the stack yet.
-      stack.addWidget(propertiesWidget);
-
-    // Show the properties widget
-    stack.setCurrentWidget(propertiesWidget);
+    auto source = addPropertiesWidget(item1);
+    stack.setCurrentWidget(source);
+    if (item1->properties().isFileSource && item1->treeWidget())
+    {
+      for (auto selected : item1->treeWidget()->selectedItems())
+      {
+        auto item = dynamic_cast<playlistItem *>(selected);
+        if (haveCompatibleFileProperties(item1, item))
+          linkEditors(source, addPropertiesWidget(item));
+      }
+    }
   }
   else
   {
     // Show the empty widget
     stack.setCurrentWidget(&emptyWidget);
+  }
+}
+
+QWidget *PropertiesWidget::addPropertiesWidget(playlistItem *item)
+{
+  auto widget = item->getPropertiesWidget();
+  if (stack.indexOf(widget) == -1)
+    stack.addWidget(widget);
+  return widget;
+}
+
+void PropertiesWidget::linkEditors(QWidget *source, QWidget *target)
+{
+  linkValueEditor<QSpinBox, int>(source, target, qOverload<int>(&QSpinBox::valueChanged),
+                  &QSpinBox::setValue, editorConnections);
+  linkValueEditor<QDoubleSpinBox, double>(source, target, qOverload<double>(&QDoubleSpinBox::valueChanged),
+                  &QDoubleSpinBox::setValue, editorConnections);
+  linkValueEditor<QCheckBox, bool>(source, target, &QCheckBox::toggled, &QCheckBox::setChecked, editorConnections);
+
+  for (auto editor : source->findChildren<QComboBox *>())
+  {
+    if (editor->objectName().isEmpty())
+      continue;
+    if (auto peer = target->findChild<QComboBox *>(editor->objectName()))
+      editorConnections.append(connect(editor, qOverload<int>(&QComboBox::activated), peer,
+                                       [editor, peer](int) {
+        const auto text = editor->currentText();
+        if (!peer->isEnabled() || text == QStringLiteral("Custom..."))
+          return;
+        const int index = peer->findText(text);
+        if (index >= 0)
+          peer->setCurrentIndex(index);
+      }));
   }
 }
 

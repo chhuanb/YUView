@@ -35,6 +35,8 @@
 #include <QPainter>
 
 #include <common/FunctionsGui.h>
+#include <algorithm>
+#include <limits>
 
 namespace video
 {
@@ -206,7 +208,8 @@ void videoHandler::drawFrame(QPainter *painter, int frameIdx, double zoomFactor,
 
   // Create the video QRect with the size of the sequence and center it.
   QRect videoRect;
-  videoRect.setSize(QSize(frameSize.width * zoomFactor, frameSize.height * zoomFactor));
+  const auto displaySize = getDisplaySize();
+  videoRect.setSize(QSize(displaySize.width * zoomFactor, displaySize.height * zoomFactor));
   videoRect.moveCenter(QPoint(0, 0));
 
   // Draw the current image (currentImage)
@@ -293,7 +296,9 @@ unsigned videoHandler::getCachingFrameSize() const
 {
   const auto hasAlpha = false;
   auto       bytes    = functionsGui::bytesPerPixel(functionsGui::platformImageFormat(hasAlpha));
-  return this->frameSize.width * this->frameSize.height * bytes;
+  const auto size = getDisplaySize();
+  return unsigned(std::min<uint64_t>(uint64_t(size.width) * size.height * bytes,
+                                    std::numeric_limits<unsigned>::max()));
 }
 
 QList<int> videoHandler::getCachedFrames() const

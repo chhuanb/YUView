@@ -33,6 +33,7 @@
 #pragma once
 
 #include <QStackedWidget>
+#include <QVector>
 #include <QVBoxLayout>
 
 class playlistItem;
@@ -57,6 +58,10 @@ public slots:
   void itemAboutToBeDeleted(playlistItem *item);
 
 private:
+  QWidget *addPropertiesWidget(playlistItem *item);
+  void linkEditors(QWidget *source, QWidget *target);
+
+  QVector<QMetaObject::Connection> editorConnections;
   QVBoxLayout topLayout;
   QStackedWidget stack;
   QWidget emptyWidget;

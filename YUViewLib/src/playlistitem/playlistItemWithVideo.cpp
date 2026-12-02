@@ -55,7 +55,7 @@ QSize playlistItemWithVideo::getSize() const
 {
   if (this->video)
   {
-    auto s = video->getFrameSize();
+    auto s = video->getDisplaySize();
     return QSize(s.width, s.height);
   }
   return {};
