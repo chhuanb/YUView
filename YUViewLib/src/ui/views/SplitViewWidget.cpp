@@ -1985,7 +1985,7 @@ void splitViewWidget::drawItemPathAndName(QPainter *painter, int posX, int width
   // Prefer to break at directory separators, but split long names even without separators.
   for (int i = path.size() - 1; i >= 0; --i)
     if (path[i] == QLatin1Char('/') || path[i] == QLatin1Char('\\'))
-      path.insert(i + 1, QChar(QChar::ZeroWidthSpace));
+      path.insert(i + 1, QChar(ushort(0x200B)));
 
   QTextLayout layout(path, font);
   QTextOption option;
