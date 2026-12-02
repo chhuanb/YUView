@@ -2764,14 +2764,7 @@ QStringPairList videoHandlerYUV::getPixelValues(const QPoint             &pixelP
     yuv_t thisValue  = getPixelValue(pixelPos);
     yuv_t otherValue = yuvItem2->getPixelValue(pixelPos);
 
-    if (!item2 && displaysStackedComponents(srcPixelFormat, conversionSettings))
-  {
-    if (currentImageIndex == frameIdx)
-      drawStackedPixelValues(painter, videoRect, zoomFactor);
-    return;
-  }
-
-  // For difference items, we support difference bit depths for the two items.
+    // For difference items, we support difference bit depths for the two items.
     // If the bit depth is different, we scale to value with the lower bit depth to the higher bit
     // depth and calculate the difference there. These values are only needed for difference values
     const unsigned bps_in[2] = {srcPixelFormat.getBitsPerSample(),
@@ -2938,6 +2931,13 @@ void videoHandlerYUV::drawPixelValues(QPainter     *painter,
     return;
   if (yuvItem2 && yuvItem2->currentFrameRawData_frameIndex != frameIdxItem1)
     return;
+
+  if (!item2 && displaysStackedComponents(srcPixelFormat, conversionSettings))
+  {
+    if (currentImageIndex == frameIdx)
+      drawStackedPixelValues(painter, videoRect, zoomFactor);
+    return;
+  }
 
   // For difference items, we support difference bit depths for the two items.
   // If the bit depth is different, we scale to value with the lower bit depth to the higher bit
