@@ -89,7 +89,7 @@ VideoCache::VideoCache(PlaylistTreeWidget *playlistTreeWidget,
   parentWidget = parent;
 
   // Create the interactive threads
-  for (int i = 0; i < 2; i++)
+  for (int i = 0; i < InteractiveSlots; ++i)
   {
     interactiveThread[i] = new LoadingThread(this);
     interactiveThread[i]->start(QThread::HighPriority);
@@ -99,8 +99,6 @@ VideoCache::VideoCache(PlaylistTreeWidget *playlistTreeWidget,
             &VideoCache::interactiveLoaderFinished);
 
     // Clear the slots for queued jobs
-    interactiveItemQueued[i]     = nullptr;
-    interactiveItemQueued_Idx[i] = -1;
   }
 
   // Update some values from the QSettings. This will also create the correct number of threads.
@@ -135,11 +133,11 @@ VideoCache::~VideoCache()
   // Tell all threads to quit
   for (auto thread : cachingThreadList)
     thread->quitWhenDone();
-  interactiveThread[0]->quitWhenDone();
-  interactiveThread[1]->quitWhenDone();
+  for (auto thread : interactiveThread)
+    thread->quitWhenDone();
 
   // Wait for the threads to quit, otherwise terminate them
-  for (int i = 0; i < 2; i++)
+  for (int i = 0; i < InteractiveSlots; ++i)
     if (!interactiveThread[i]->wait(3000))
     {
       interactiveThread[i]->terminate();
@@ -254,41 +252,58 @@ void VideoCache::loadFrame(playlistItem *item, int frameIndex, int loadingSlot)
     // The item is not loadable (invalid, tagged for deletion, and invalid frame index was given)
     return;
 
-  assert(loadingSlot == 0 || loadingSlot == 1);
-  if (interactiveThread[loadingSlot]->worker()->isWorking())
-  {
-    // The interactive worker is currently busy ...
-    if (interactiveThread[loadingSlot]->worker()->getCacheItem() != item ||
-        interactiveThread[loadingSlot]->worker()->getCacheFrame() != frameIndex)
-    {
-      // ... and it is not working on the requested frame. Schedule this load request as the next
-      // one.
-      DEBUG_CACHING_DETAIL(
-        "VideoCache::loadFrame %d queued for later - slot %d", frameIndex, loadingSlot);
-      interactiveItemQueued[loadingSlot]     = item;
-      interactiveItemQueued_Idx[loadingSlot] = frameIndex;
-    }
-  }
-  else
-  {
-    // Let the interactive worker work...
-    bool loadRawData = splitView->showRawData() && !playback->playing();
-    interactiveThread[loadingSlot]->worker()->setJob(item, frameIndex);
-    interactiveThread[loadingSlot]->worker()->setWorking(true);
-    interactiveThread[loadingSlot]->worker()->processLoadingJob(playback->playing(), loadRawData);
-    DEBUG_CACHING_DETAIL("VideoCache::loadFrame %d started - slot %d", frameIndex, loadingSlot);
+  assert(loadingSlot >= 0 && loadingSlot < InteractiveSlots);
 
-    emit updateCacheStatus();
+  // Selection changes can move an item to another slot while it is loading.
+  removeQueuedInteractiveLoads(item);
+  for (const auto &load : activeInteractiveLoads)
+    if (load.item == item && load.frameIndex == frameIndex)
+      return;
+
+  queuedInteractiveLoads[loadingSlot] = {item, frameIndex};
+  startQueuedInteractiveLoads();
+  emit updateCacheStatus();
+}
+
+bool VideoCache::isLoadingItem(const playlistItem *item) const
+{
+  return std::any_of(activeInteractiveLoads.begin(), activeInteractiveLoads.end(),
+                     [item](const auto &load) { return load.item == item; });
+}
+
+void VideoCache::removeQueuedInteractiveLoads(const playlistItem *item)
+{
+  for (auto &load : queuedInteractiveLoads)
+    if (load.item == item)
+      load = {};
+}
+
+void VideoCache::startQueuedInteractiveLoads()
+{
+  const bool playing = playback->playing();
+  const bool loadRawData = splitView->showRawData() && !playing;
+  for (int i = 0; i < InteractiveSlots; ++i)
+  {
+    const auto load = queuedInteractiveLoads[i];
+    if (!load.item || activeInteractiveLoads[i].item || isLoadingItem(load.item))
+      continue;
+
+    auto worker = interactiveThread[i]->worker();
+    activeInteractiveLoads[i] = load;
+    queuedInteractiveLoads[i] = {};
+    worker->setJob(load.item, load.frameIndex);
+    worker->setWorking(true);
+    worker->processLoadingJob(playing, loadRawData);
   }
 }
 
 void VideoCache::interactiveLoaderFinished()
 {
-  // Get the thread that caused this call
-  QObject       *sender   = QObject::sender();
-  LoadingWorker *worker   = dynamic_cast<LoadingWorker *>(sender);
-  int            threadID = (interactiveThread[0]->worker() == worker) ? 0 : 1;
-  assert(worker == interactiveThread[0]->worker() || worker == interactiveThread[1]->worker());
+  const auto thread = std::find_if(interactiveThread.begin(), interactiveThread.end(),
+                                   [this](auto candidate) { return candidate->worker() == sender(); });
+  Q_ASSERT(thread != interactiveThread.end());
+  activeInteractiveLoads[thread - interactiveThread.begin()] = {};
+  (*thread)->worker()->setWorking(false);
 
   // Check the list of items that are scheduled for deletion. Because a loading thread finished,
   // maybe now we can delete the item(s).
@@ -303,17 +318,11 @@ void VideoCache::interactiveLoaderFinished()
         break;
       }
     // Is the item still being loaded?
-    bool loadingItem = (interactiveThread[0]->worker()->getCacheItem() == *it ||
-                        interactiveThread[1]->worker()->getCacheItem() == *it);
+    const bool loadingItem = isLoadingItem(*it);
 
     if (!itemCaching && !loadingItem)
     {
-      // Remove the item from the loading queue (if in there)
-      if (interactiveItemQueued[threadID] == (*it))
-      {
-        interactiveItemQueued[threadID]     = nullptr;
-        interactiveItemQueued_Idx[threadID] = -1;
-      }
+      removeQueuedInteractiveLoads(*it);
       // Delete the item and remove it from the itemsToDelete list
       DEBUG_CACHING("VideoCache::interactiveLoaderFinished delete item now %s",
                     (*it)->getName().toLatin1().data());
@@ -324,26 +333,7 @@ void VideoCache::interactiveLoaderFinished()
       ++it;
   }
 
-  // The worker finished. Is there another loading request in the queue?
-  if (interactiveItemQueued[threadID] != nullptr && interactiveItemQueued_Idx[threadID] >= 0)
-  {
-    // Let the interactive worker work on the queued request.
-    bool loadRawData = splitView->showRawData() && !playback->playing();
-    interactiveThread[threadID]->worker()->setJob(interactiveItemQueued[threadID],
-                                                  interactiveItemQueued_Idx[threadID]);
-    interactiveThread[threadID]->worker()->setWorking(true);
-    interactiveThread[threadID]->worker()->processLoadingJob(playback->playing(), loadRawData);
-    DEBUG_CACHING_DETAIL("VideoCache::interactiveLoaderFinished %d started - slot %d",
-                         interactiveItemQueued_Idx[threadID],
-                         threadID);
-
-    // Clear the queue slot
-    interactiveItemQueued[threadID]     = nullptr;
-    interactiveItemQueued_Idx[threadID] = -1;
-  }
-  else
-    // No scheduled job waiting
-    interactiveThread[threadID]->worker()->setWorking(false);
+  startQueuedInteractiveLoads();
 
   emit updateCacheStatus();
 }
@@ -951,22 +941,11 @@ void VideoCache::threadCachingFinished()
         break;
       }
     // Is the item still being loaded?
-    bool loadingItem = (interactiveThread[0]->worker()->getCacheItem() == *it ||
-                        interactiveThread[1]->worker()->getCacheItem() == *it);
+    const bool loadingItem = isLoadingItem(*it);
 
     if (!itemCaching && !loadingItem)
     {
-      // Remove the item from the loading queue (if in there)
-      if (interactiveItemQueued[0] == (*it))
-      {
-        interactiveItemQueued[0]     = nullptr;
-        interactiveItemQueued_Idx[0] = -1;
-      }
-      if (interactiveItemQueued[1] == (*it))
-      {
-        interactiveItemQueued[1]     = nullptr;
-        interactiveItemQueued_Idx[1] = -1;
-      }
+      removeQueuedInteractiveLoads(*it);
       // Delete the item and remove it from the itemsToDelete list
       DEBUG_CACHING("VideoCache::threadCachingFinished delete item now %s",
                     (*it)->getName().toLatin1().data());
@@ -1230,8 +1209,8 @@ void VideoCache::itemAboutToBeDeleted(playlistItem *item)
   // and then we can re-think our caching strategy.
 
   // Are we currently loading a frame from this item in one of the interactive loading threads?
-  bool loadingItem = (interactiveThread[0]->worker()->getCacheItem() == item ||
-                      interactiveThread[1]->worker()->getCacheItem() == item);
+  const bool loadingItem = isLoadingItem(item);
+  removeQueuedInteractiveLoads(item);
   bool cachingItem = false;
 
   if (workersState != workersIdle)
@@ -1254,18 +1233,6 @@ void VideoCache::itemAboutToBeDeleted(playlistItem *item)
   }
   else
   {
-    // Remove the item from the loading queue (if in there)
-    if (interactiveItemQueued[0] == item)
-    {
-      interactiveItemQueued[0]     = nullptr;
-      interactiveItemQueued_Idx[0] = -1;
-    }
-    if (interactiveItemQueued[1] == item)
-    {
-      interactiveItemQueued[1]     = nullptr;
-      interactiveItemQueued_Idx[1] = -1;
-    }
-    // The item can be deleted now.
     item->deleteLater();
     DEBUG_CACHING("VideoCache::itemAboutToBeDeleted delete item now %s",
                   item->getName().toLatin1().data());
@@ -1358,8 +1325,8 @@ QStringList VideoCache::getCacheStatusText()
 {
   QStringList txt;
   txt.append("Interactive:");
-  txt.append(interactiveThread[0]->worker()->getStatus());
-  txt.append(interactiveThread[1]->worker()->getStatus());
+  for (auto thread : interactiveThread)
+    txt.append(thread->worker()->getStatus());
   txt.append("Caching:");
   for (auto thread : cachingThreadList)
     txt.append(thread->worker()->getStatus());

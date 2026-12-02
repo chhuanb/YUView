@@ -50,6 +50,7 @@
 #include <QPainter>
 #include <QSettings>
 #include <QTextDocument>
+#include <algorithm>
 
 // The splitter can be grabbed with a certain margin of pixels to the left and right. The margin
 // in pixels is calculated depending on the logical DPI of the user using:
@@ -266,7 +267,78 @@ void splitViewWidget::paintEvent(QPaintEvent *)
     }
   }
 
-  if (isSplitting())
+  const int itemCount = visibleItemCount();
+  const auto panes = itemCount > 2 ? comparisonPanes(itemCount) : QVector<QRect>{};
+  if (!panes.isEmpty())
+  {
+    for (int i = 0; i < itemCount; ++i)
+    {
+      const auto pane = panes[i];
+      painter.save();
+      painter.setClipRect(pane);
+      painter.save();
+      painter.translate(centerPoints[0] + offset);
+      if (!waitingForCaching)
+      {
+        painter.setFont(
+          QFont(SPLITVIEWWIDGET_PIXEL_VALUES_FONT, SPLITVIEWWIDGET_PIXEL_VALUES_FONTSIZE));
+        item[i]->drawItem(&painter, frame, zoom, drawRawValues);
+      }
+      paintRegularGrid(&painter, item[i]);
+
+      if (drawZoomBox && i < zoomBoxPixelUnderCursor.size())
+      {
+        const auto pixel = zoomBoxPixelUnderCursor[i];
+        const auto size = item[i]->getSize();
+        if (QRect(QPoint(0, 0), size).contains(pixel))
+        {
+          if (auto handler = item[i]->getFrameHandler())
+          {
+            painter.setPen(handler->isPixelDark(pixel) ? Qt::white : Qt::black);
+            const QPointF origin(pixel.x() - size.width() / 2.0,
+                                 pixel.y() - size.height() / 2.0);
+            painter.drawRect(QRectF(origin * zoom, QSizeF(zoom, zoom)));
+          }
+        }
+      }
+      painter.restore();
+
+      if (drawZoomBox && i < zoomBoxPixelUnderCursor.size() && !pane.isEmpty())
+      {
+        const auto pixel = zoomBoxPixelUnderCursor[i];
+        painter.save();
+        painter.translate(pane.topLeft());
+        paintZoomBox(1,
+                     painter,
+                     0,
+                     QPoint(pane.width() - 1, pane.height() - 1),
+                     item[i],
+                     frame,
+                     pixel,
+                     QRect(QPoint(0, 0), item[i]->getSize()).contains(pixel),
+                     zoom,
+                     playing);
+        painter.restore();
+      }
+
+      if (!playing && item[i]->isLoading())
+        drawLoadingMessage(&painter, pane.center());
+      if (drawItemPathAndNameEnabled && item[i]->properties().isFileSource)
+      {
+        painter.translate(pane.topLeft());
+        drawItemPathAndName(&painter, 0, pane.width(), item[i]->properties().name);
+      }
+      painter.restore();
+    }
+
+    painter.setPen(Qt::white);
+    painter.drawLine(panes[1].left(), 0, panes[1].left(), drawArea_botR.y());
+    if (itemCount == 3)
+      painter.drawLine(panes[2].left(), 0, panes[2].left(), drawArea_botR.y());
+    else
+      painter.drawLine(0, panes[2].top(), drawArea_botR.x(), panes[2].top());
+  }
+  else if (isSplitting())
   {
     QStringPair itemNamesToDraw = determineItemNamesToDraw(item[0], item[1]);
     const bool  drawItemNames =
@@ -324,8 +396,7 @@ void splitViewWidget::paintEvent(QPaintEvent *)
       paintPixelRulersY(painter, item[0], drawArea_botR.y(), 0, zoom, centerPoints[0], offset);
 
       // Draw the "loading" message (if needed)
-      drawingLoadingMessage[0] = (!playing && item[0]->isLoading());
-      if (drawingLoadingMessage[0])
+      if (!playing && item[0]->isLoading())
         drawLoadingMessage(&painter, QPoint(xSplit / 2, drawArea_botR.y() / 2));
 
       if (drawItemNames)
@@ -384,8 +455,7 @@ void splitViewWidget::paintEvent(QPaintEvent *)
           painter, item[1], drawArea_botR.y(), xSplit, zoom, centerPoints[1], offset);
 
       // Draw the "loading" message (if needed)
-      drawingLoadingMessage[1] = (!playing && item[1]->isLoading());
-      if (drawingLoadingMessage[1])
+      if (!playing && item[1]->isLoading())
         drawLoadingMessage(
           &painter, QPoint(xSplit + (drawArea_botR.x() - xSplit) / 2, drawArea_botR.y() / 2));
 
@@ -445,13 +515,12 @@ void splitViewWidget::paintEvent(QPaintEvent *)
       paintPixelRulersY(painter, item[0], drawArea_botR.y(), 0, zoom, centerPoints[0], offset);
 
       // Draw the "loading" message (if needed)
-      drawingLoadingMessage[0] = (!playing && item[0]->isLoading());
-      if (drawingLoadingMessage[0])
+      if (!playing && item[0]->isLoading())
         drawLoadingMessage(&painter, centerPoints[0]);
     }
   }
 
-  if (isSplitting())
+  if (isSplitting() && panes.isEmpty())
   {
     if (splittingLineStyle == TOP_BOTTOM_HANDLERS)
     {
@@ -481,7 +550,13 @@ void splitViewWidget::paintEvent(QPaintEvent *)
 
   if (this->viewAction == ViewAction::ZOOM_RECT)
   {
-    if (isSplitting())
+    if (!panes.isEmpty())
+    {
+      for (const auto &pane : panes)
+        if (QRectF(pane).contains(viewZoomingMousePosStart))
+          painter.setClipRect(pane);
+    }
+    else if (isSplitting())
     {
       QRegion clipping;
       if (viewZoomingMousePosStart.x() < xSplit)
@@ -527,6 +602,46 @@ void splitViewWidget::paintEvent(QPaintEvent *)
   }
 }
 
+int splitViewWidget::visibleItemCount() const
+{
+  if (!playlist)
+    return 0;
+
+  const auto items = playlist->getSelectedItems();
+  const int limit = viewSplitMode == COMPARISON ? PlaylistTreeWidget::MaxComparisonItems
+                                               : (isSplitting() ? 2 : 1);
+  return static_cast<int>(std::count_if(items.begin(), items.begin() + limit,
+                                        [](auto item) { return item != nullptr; }));
+}
+
+int splitViewWidget::loadedItemCount() const
+{
+  if ((isMasterView && slaveViews.isEmpty()) || (!isMasterView && !masterView))
+    return visibleItemCount();
+
+  const auto other = getOtherWidget();
+  return other && other->isVisible() ? std::max(visibleItemCount(), other->visibleItemCount())
+                                     : visibleItemCount();
+}
+
+QVector<QRect> splitViewWidget::comparisonPanes(int count) const
+{
+  const int columns = count == 3 ? 3 : 2;
+  const int rows    = count == 4 ? 2 : 1;
+  QVector<QRect> panes;
+  for (int i = 0; i < count; ++i)
+  {
+    const int column = i % columns;
+    const int row    = i / columns;
+    const int left   = width() * column / columns;
+    const int right  = width() * (column + 1) / columns;
+    const int top    = height() * row / rows;
+    const int bottom = height() * (row + 1) / rows;
+    panes.append(QRect(left, top, right - left, bottom - top));
+  }
+  return panes;
+}
+
 void splitViewWidget::updatePixelPositions()
 {
   // Get the selected item(s)
@@ -556,7 +671,7 @@ void splitViewWidget::updatePixelPositions()
     centerPoints[1] = QPoint(xSplit + (drawAreaBotR.x() - xSplit) / 2, y);
   }
 
-  if (anyItemsSelected && this->drawZoomBox && geometry().contains(this->zoomBoxMousePosition))
+  if (anyItemsSelected && this->drawZoomBox && rect().contains(this->zoomBoxMousePosition))
   {
     // Is the mouse over the left or the right item? (mouseInLeftOrRightView: false=left,
     // true=right)
@@ -575,8 +690,8 @@ void splitViewWidget::updatePixelPositions()
 
     // We now have the pixel difference value for the item under the cursor.
     // We now draw one zoom box per view
-    const auto viewNum = (isSplitting() && item[1]) ? 2 : 1;
-    QPoint     positions[2];
+    const auto viewNum = visibleItemCount();
+    QVector<QPoint> positions(std::max(2, viewNum));
     for (int view = 0; view < viewNum; view++)
     {
       // Get the size of the item
@@ -597,20 +712,18 @@ void splitViewWidget::updatePixelPositions()
       }
     }
 
-    setZoomBoxPixelUnderCursor(positions[0], positions[1], true);
+    setZoomBoxPixelUnderCursor(positions, true);
   }
 }
 
-void splitViewWidget::setZoomBoxPixelUnderCursor(QPoint posA,
-                                                 QPoint posB,
-                                                 bool   setOtherViewIfLinked,
-                                                 bool   callUpdate)
+void splitViewWidget::setZoomBoxPixelUnderCursor(const QVector<QPoint> &positions,
+                                               bool setOtherViewIfLinked,
+                                               bool callUpdate)
 {
   if (this->enableLink && setOtherViewIfLinked)
-    this->getOtherWidget()->setZoomBoxPixelUnderCursor(posA, posB, false, true);
+    this->getOtherWidget()->setZoomBoxPixelUnderCursor(positions, false, true);
 
-  this->zoomBoxPixelUnderCursor[0] = posA;
-  this->zoomBoxPixelUnderCursor[1] = posB;
+  this->zoomBoxPixelUnderCursor = positions;
 
   if (callUpdate)
     update();
@@ -665,12 +778,8 @@ void splitViewWidget::paintZoomBox(int           view,
     painter.setPen(Qt::black);
     painter.fillRect(zoomViewRect, painter.background());
 
-    // Restrict drawing to the zoom view rectangle. Save the old clipping region (if any) so we can
-    // reset it later
-    QRegion clipRegion;
-    if (painter.hasClipping())
-      clipRegion = painter.clipRegion();
-    painter.setClipRegion(zoomViewRect);
+    painter.save();
+    painter.setClipRect(zoomViewRect, Qt::IntersectClip);
 
     // Translate the painter to the point where the center of the zoom view will be
     painter.translate(zoomViewRect.center());
@@ -685,12 +794,7 @@ void splitViewWidget::paintZoomBox(int           view,
     // Never draw the raw values in the zoom box.
     item->drawItem(&painter, frame, zoomBoxWindowZoomFactor, false);
 
-    // Reset transform and reset clipping to the previous clip region (if there was one)
-    painter.resetTransform();
-    if (clipRegion.isEmpty())
-      painter.setClipping(false);
-    else
-      painter.setClipRegion(clipRegion);
+    painter.restore();
 
     // Draw a rectangle around the zoom view
     painter.drawRect(zoomViewRect);
@@ -736,6 +840,8 @@ void splitViewWidget::paintZoomBox(int           view,
     textDocument.setHtml(pixelInfoString);
     textDocument.setTextWidth(textDocument.size().width());
 
+    painter.save();
+
     // Translate to the position where the text box shall be
     if (view == 0 && isSplitting())
       painter.translate(
@@ -756,7 +862,7 @@ void splitViewWidget::paintZoomBox(int           view,
     textDocument.drawContents(&painter);
     painter.setBrush(originalBrush);
 
-    painter.resetTransform();
+    painter.restore();
   }
 }
 
@@ -990,7 +1096,7 @@ void splitViewWidget::mousePressEvent(QMouseEvent *mouse_event)
   // Are we over the split line?
   auto splitPosPix        = (width() - 2) * splittingPoint;
   bool mouseOverSplitLine = false;
-  if (isSplitting())
+  if (isSplitting() && visibleItemCount() <= 2)
   {
     // Calculate the margin of the split line according to the display DPI.
     int margin = logicalDpiX() / SPLITVIEWWIDGET_SPLITTER_MARGIN_DPI_DIV;
@@ -1057,7 +1163,8 @@ void splitViewWidget::setMoveOffset(QPointF offset)
   {
     // Save the center offset in the currently selected item
     auto item = playlist->getSelectedItems();
-    for (int i = 0; i < 2; i++)
+    const int count = loadedItemCount();
+    for (int i = 0; i < count; ++i)
     {
       if (item[i])
       {
@@ -1124,7 +1231,8 @@ void splitViewWidget::setZoomFactor(double zoom)
     // We are not calling the function in the other function
     // Save the zoom factor in the currently selected item
     auto item = playlist->getSelectedItems();
-    for (int i = 0; i < 2; i++)
+    const int count = loadedItemCount();
+    for (int i = 0; i < count; ++i)
     {
       if (item[i])
       {
@@ -1155,7 +1263,21 @@ bool splitViewWidget::updateMouseCursor(const QPoint &mousePos)
     // Get the item(s)
     auto item = playlist->getSelectedItems();
 
-    if (isSplitting())
+    const int count = visibleItemCount();
+    if (count > 2)
+    {
+      const auto panes = comparisonPanes(count);
+      for (int i = 0; i < count; ++i)
+      {
+        if (panes[i].contains(mousePos) && item[i]->isLoading())
+        {
+          setCursor(Qt::BusyCursor);
+          return true;
+        }
+      }
+      setCursor(mouseMode == MOUSE_LEFT_MOVE ? Qt::OpenHandCursor : Qt::ArrowCursor);
+    }
+    else if (isSplitting())
     {
       // Get the splitting line position
       int splitPosPix = int((width() - 2) * splittingPoint);
@@ -1227,6 +1349,8 @@ void splitViewWidget::toggleSeparateWindow(bool checked)
   actionSeparateViewPlaybackBoth.setEnabled(checked);
 
   emit signalShowSeparateWindow(checked);
+  if (playback && playlist)
+    playback->selectionPropertiesChanged(true);
 }
 
 void splitViewWidget::toggleFullScreen(bool)
@@ -1269,18 +1393,15 @@ void splitViewWidget::zoomToFitInternal()
   }
   else if (viewSplitMode == COMPARISON)
   {
-    // We can just zoom to an item that is the size of the bigger of the two items
+    // Fit the common comparison canvas to the largest selected dimensions.
     QSize virtualItemSize = item[0]->getSize();
 
-    if (item[1])
-    {
-      // Extend the size of the virtual item if a second item is available
-      QSize item1Size = item[1]->getSize();
-      if (item1Size.width() > virtualItemSize.width())
-        virtualItemSize.setWidth(item1Size.width());
-      if (item1Size.height() > virtualItemSize.height())
-        virtualItemSize.setHeight(item1Size.height());
-    }
+    const int count = visibleItemCount();
+    for (int i = 1; i < count; ++i)
+      virtualItemSize = virtualItemSize.expandedTo(item[i]->getSize());
+
+    if (virtualItemSize.isEmpty())
+      return;
 
     double zoomH = (double)size().width() / virtualItemSize.width();
     double zoomV = (double)size().height() / virtualItemSize.height();
@@ -1346,7 +1467,7 @@ void splitViewWidget::setViewSplitMode(ViewSplitMode mode,
                                        bool          callUpdate)
 {
   if (this->enableLink && setOtherViewIfLinked)
-    this->getOtherWidget()->setViewSplitMode(mode, false, callUpdate);
+    this->getOtherWidget()->setViewSplitMode(mode, false, false);
 
   if (viewSplitMode == mode)
     return;
@@ -1364,7 +1485,12 @@ void splitViewWidget::setViewSplitMode(ViewSplitMode mode,
   this->updateMouseTracking();
 
   if (callUpdate)
-    update();
+  {
+    if (playback && playlist)
+      playback->selectionPropertiesChanged(true);
+    else
+      update();
+  }
 }
 
 void splitViewWidget::setRegularGridSize(const int  size,
@@ -1479,26 +1605,12 @@ void splitViewWidget::playbackStarted(int nextFrameIdx)
 
   assert(nextFrameIdx >= 0);
 
-  auto item     = playlist->getSelectedItems();
-  int  frameIdx = playback->getCurrentFrame();
-  if (item[0])
-  {
-    if (item[0]->needsLoading(nextFrameIdx, false) == ItemLoadingState::LoadingNeeded)
-    {
-      // The current frame is loaded but the double buffer is not loaded yet. Start loading it.
-      DEBUG_LOAD_DRAW("splitViewWidget::playbackStarted item 0 load frame " << frameIdx);
-      cache->loadFrame(item[0], frameIdx, 0);
-    }
-  }
-  if (isSplitting() && item[1])
-  {
-    if (item[1]->needsLoading(nextFrameIdx, false) == ItemLoadingState::LoadingNeeded)
-    {
-      // The current frame is loaded but the double buffer is not loaded yet. Start loading it.
-      DEBUG_LOAD_DRAW("splitViewWidget::playbackStarted item 1 load frame " << frameIdx);
-      cache->loadFrame(item[1], frameIdx, 1);
-    }
-  }
+  const auto items = playlist->getSelectedItems();
+  const int count = loadedItemCount();
+  const int frameIdx = playback->getCurrentFrame();
+  for (int i = 0; i < count; ++i)
+    if (items[i]->needsLoading(nextFrameIdx, false) == ItemLoadingState::LoadingNeeded)
+      cache->loadFrame(items[i], frameIdx, i);
 }
 
 void splitViewWidget::update(bool newFrame, bool itemRedraw)
@@ -1517,63 +1629,30 @@ void splitViewWidget::update(bool newFrame, bool itemRedraw)
     // A new frame was selected (by the user directly or by playback).
     // That does not necessarily mean a paint event. First check if one of the items needs to load
     // first.
-    auto item           = playlist->getSelectedItems();
-    int  frameIdx       = playback->getCurrentFrame();
-    bool loadRawData    = showRawData() && !playing;
-    bool itemLoading[2] = {false, false};
-    if (item[0])
+    const auto items = playlist->getSelectedItems();
+    const int count = this->isMasterView ? loadedItemCount() : visibleItemCount();
+    const int frameIdx = playback->getCurrentFrame();
+    const bool loadRawData = showRawData() && !playing;
+    bool anyLoading = false;
+    for (int i = 0; i < count; ++i)
     {
-      auto state = item[0]->needsLoading(frameIdx, loadRawData);
+      const auto state = items[i]->needsLoading(frameIdx, loadRawData);
       if (state == ItemLoadingState::LoadingNeeded)
       {
-        // The frame needs to be loaded first.
         if (this->isMasterView)
-          cache->loadFrame(item[0], frameIdx, 0);
-        itemLoading[0] = true;
+          cache->loadFrame(items[i], frameIdx, i);
+        anyLoading = true;
       }
-      else if (playing && state == ItemLoadingState::LoadingNeededDoubleBuffer)
+      else if (this->isMasterView && playing &&
+               state == ItemLoadingState::LoadingNeededDoubleBuffer)
       {
-        // We can immediately draw the new frame but then we need to update the double buffer
-        if (this->isMasterView)
-        {
-          item[0]->activateDoubleBuffer();
-          cache->loadFrame(item[0], frameIdx, 0);
-        }
-      }
-    }
-    if (isSplitting() && item[1])
-    {
-      auto state = item[1]->needsLoading(frameIdx, loadRawData);
-      if (state == ItemLoadingState::LoadingNeeded)
-      {
-        // The frame needs to be loaded first.
-        if (this->isMasterView)
-          cache->loadFrame(item[1], frameIdx, 1);
-        itemLoading[1] = true;
-      }
-      else if (playing && state == ItemLoadingState::LoadingNeededDoubleBuffer)
-      {
-        // We can immediately draw the new frame but then we need to update the double buffer
-        if (this->isMasterView)
-        {
-          item[1]->activateDoubleBuffer();
-          cache->loadFrame(item[1], frameIdx, 1);
-        }
+        items[i]->activateDoubleBuffer();
+        cache->loadFrame(items[i], frameIdx, i);
       }
     }
 
-    DEBUG_LOAD_DRAW("splitViewWidget::update" << (this->isMasterView ? "" : " seperate")
-                                              << " itemLoading[" << itemLoading[0] << ","
-                                              << itemLoading[1] << "]");
-
-    if ((itemLoading[0] || itemLoading[1]) && playing)
-      // In case of playback, the item will let us know when it can be drawn.
+    if (anyLoading && playing)
       return;
-    // We only need to redraw the items if a new frame is now loading and the "Loading..." message
-    // was not drawn yet.
-    if (!playing && itemLoading[0] && drawingLoadingMessage[0])
-      if (!isSplitting() || (itemLoading[1] && drawingLoadingMessage[1]))
-        return;
   }
 
   DEBUG_LOAD_DRAW("splitViewWidget::update%s trigger QWidget::update"
@@ -1703,8 +1782,8 @@ void splitViewWidget::createMenuActions()
   this->actionSplitView[1].setToolTip(
     "Show two items side-by-side so that the same part of each item is visible.");
   this->actionSplitView[2].setToolTip(
-    "Show two items at the same position with a split line that can be "
-    "moved to reveal either item.");
+    "Compare two to four selected items at the same position. "
+    "Drag the split line when comparing two items.");
 
   this->actionGridGroup.reset(new QActionGroup(this));
   configureAction(this->actionGrid[0],

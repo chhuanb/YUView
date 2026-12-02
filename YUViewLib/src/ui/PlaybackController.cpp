@@ -33,6 +33,7 @@
 #include "PlaybackController.h"
 
 #include <QSettings>
+#include <algorithm>
 
 #include <common/EnumMapper.h>
 #include <common/FunctionsGui.h>
@@ -399,7 +400,7 @@ void PlaybackController::currentSelectedItemsChanged(playlistItem *item1,
         // Check if the current frame index is valid in the new limits.
         if (this->currentFrameIdx < this->ui.frameSlider->minimum())
           this->setCurrentFrameAndUpdate(this->ui.frameSlider->minimum(), false);
-        else if (this->lastValidFrameIdx > this->ui.frameSlider->maximum())
+        else if (this->currentFrameIdx > this->ui.frameSlider->maximum())
           this->setCurrentFrameAndUpdate(this->ui.frameSlider->maximum(), false);
       }
     }
@@ -418,6 +419,12 @@ void PlaybackController::currentSelectedItemsChanged(playlistItem *item1,
 
 void PlaybackController::selectionPropertiesChanged(bool redraw)
 {
+  if (this->controlsEnabled != this->anyItemIndexedByFrame())
+  {
+    this->currentSelectedItemsChanged(this->currentItem[0], this->currentItem[1], false);
+    return;
+  }
+
   if (this->controlsEnabled)
     this->updateFrameRange();
 
@@ -464,14 +471,19 @@ void PlaybackController::updatePlayPauseButtonIcon()
 
 void PlaybackController::updateFrameRange()
 {
-  auto range =
-      this->currentItem[0] ? this->currentItem[0]->properties().startEndRange : indexRange(-1, -1);
-  if (this->currentItem[1])
+  indexRange range(-1, -1);
+  for (auto item : playbackItems())
   {
-    // The index range is that of the longer sequence
-    auto rangeItem2 = this->currentItem[1]->properties().startEndRange;
-    range.first     = std::min(range.first, rangeItem2.first);
-    range.second    = std::min(range.second, rangeItem2.second);
+    if (!item || !item->properties().isIndexedByFrame())
+      continue;
+    const auto itemRange = item->properties().startEndRange;
+    if (range == indexRange(-1, -1))
+      range = itemRange;
+    else
+    {
+      range.first = std::min(range.first, itemRange.first);
+      range.second = std::min(range.second, itemRange.second);
+    }
   }
 
   this->enableControls(true);
@@ -529,16 +541,9 @@ void PlaybackController::goToNextItem()
 
 void PlaybackController::goToNextFrame(const int nextFrameIndex)
 {
-  this->waitingForItem[0] =
-      this->currentItem[0]->isLoading() || this->currentItem[0]->isLoadingDoubleBuffer();
-  this->waitingForItem[1] =
-      this->splitViewPrimary->isSplitting() && this->currentItem[1] &&
-      (this->currentItem[1]->isLoading() || this->currentItem[1]->isLoadingDoubleBuffer());
-  if (this->waitingForItem[0] || this->waitingForItem[1])
+  if (anyDisplayedItemLoading())
   {
-    // The double buffer of the current item or the second item is still loading. Playback is not
-    // fast enough. We must wait until the next frame was loaded (in both items) successfully
-    // until we can display it. We must pause the timer until this happens.
+    // Resume playback once all displayed items have finished loading.
     this->timer.stop();
     this->playbackMode       = PlaybackMode::Stalled;
     this->playbackWasStalled = true;
@@ -641,20 +646,18 @@ void PlaybackController::timerEvent(QTimerEvent *event)
     this->goToNextItem();
 }
 
-void PlaybackController::currentSelectedItemsDoubleBufferLoad(int itemID)
+void PlaybackController::currentSelectedItemsDoubleBufferLoad(int)
 {
-  assert(itemID == 0 || itemID == 1);
   if (this->playbackMode == PlaybackMode::Stalled)
   {
-    this->waitingForItem[itemID] = false;
-    if (!this->waitingForItem[0] && !this->waitingForItem[1])
+    if (!anyDisplayedItemLoading())
     {
       DEBUG_PLAYBACK(
           "PlaybackController::currentSelectedItemsDoubleBufferLoad - timer interval %dms",
           this->timerInterval.count());
       this->timer.start(this->timerInterval.count(), Qt::PreciseTimer, this);
-      this->timerEvent(nullptr);
       this->playbackMode = PlaybackMode::Running;
+      this->timerEvent(nullptr);
     }
   }
 }
@@ -692,20 +695,42 @@ void PlaybackController::updateFrameSliderAndSpinBoxWithoutSignals(
     this->ui.frameSlider->setMaximum(*sliderMaximum);
 }
 
+bool PlaybackController::anyDisplayedItemLoading() const
+{
+  const auto items = playlist->getSelectedItems();
+  const int count = splitViewPrimary->loadedItemCount();
+  return std::any_of(items.begin(), items.begin() + count,
+                     [](auto item) { return item->isLoading() || item->isLoadingDoubleBuffer(); });
+}
+
+PlaylistTreeWidget::SelectedItems PlaybackController::playbackItems() const
+{
+  if (!playlist || !splitViewPrimary)
+    return {};
+
+  auto items = playlist->getSelectedItems();
+  // The first two selections also drive the existing single and side-by-side modes.
+  const int count = std::max(2, splitViewPrimary->loadedItemCount());
+  std::fill(items.begin() + count, items.end(), nullptr);
+  return items;
+}
+
 bool PlaybackController::anyItemIndexedByFrame() const
 {
-  const auto item1IndexedByFrame =
-      this->currentItem[0] && this->currentItem[0]->properties().isIndexedByFrame();
-  const auto item2IndexedByFrame =
-      this->currentItem[1] && this->currentItem[1]->properties().isIndexedByFrame();
-  return (item1IndexedByFrame || item2IndexedByFrame);
+  const auto items = playbackItems();
+  return std::any_of(items.begin(), items.end(),
+                     [](auto item) { return item && item->properties().isIndexedByFrame(); });
 }
 
 double PlaybackController::getCurrentItemsFrameRate() const
 {
-  auto frameRate = this->currentItem[0]->properties().isIndexedByFrame()
-                       ? this->currentItem[0]->properties().frameRate
-                       : this->currentItem[1]->properties().frameRate;
+  double frameRate = 0;
+  for (auto item : playbackItems())
+    if (item && item->properties().isIndexedByFrame())
+    {
+      frameRate = item->properties().frameRate;
+      break;
+    }
 
   const auto lowestPossibleFps = 0.01;
   if (frameRate < lowestPossibleFps)
