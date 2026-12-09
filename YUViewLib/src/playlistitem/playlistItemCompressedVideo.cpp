@@ -201,10 +201,26 @@ playlistItemCompressedVideo::playlistItemCompressedVideo(const QString      &com
   {
     // Open file
     DEBUG_COMPRESSED("Open annexB file");
-    const auto filePath          = std::filesystem::path(compressedFilePath.toStdString());
-    this->inputFileAnnexBLoading = std::make_unique<FileSourceAnnexBFile>(filePath);
+#ifdef Q_OS_WIN
+    const auto filePath = std::filesystem::path(compressedFilePath.toStdWString());
+#else
+    const auto filePath = std::filesystem::path(compressedFilePath.toStdString());
+#endif
+    this->inputFileAnnexBLoading = std::make_unique<FileSourceAnnexBFile>();
+    if (!this->inputFileAnnexBLoading->openFile(filePath))
+    {
+      this->setError("Unable to read the Annex B bitstream.");
+      return;
+    }
     if (this->cachingEnabled)
-      this->inputFileAnnexBCaching = std::make_unique<FileSourceAnnexBFile>(filePath);
+    {
+      this->inputFileAnnexBCaching = std::make_unique<FileSourceAnnexBFile>();
+      if (!this->inputFileAnnexBCaching->openFile(filePath))
+      {
+        this->setError("Unable to reopen the Annex B bitstream for caching.");
+        return;
+      }
+    }
     // inputFormatType a parser
     if (this->inputFormat == InputFormat::AnnexBHEVC)
     {

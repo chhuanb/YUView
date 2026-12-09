@@ -60,13 +60,15 @@ bool FileSourceAnnexBFile::openFile(const std::filesystem::path &fileName)
   DEBUG_ANNEXBFILE("FileSourceAnnexBFile::openFile fileName " << fileName);
 
   // Open the input file (again)
-  FileSource::openFile(fileName);
-
-  // Fill the buffer
-  this->fileBufferSize = srcFile.read(this->fileBuffer.data(), BUFFERSIZE);
-  if (this->fileBufferSize == 0)
-    // The file is empty of there was an error reading from the file.
+  this->fileBufferSize = 0;
+  if (!FileSource::openFile(fileName))
     return false;
+
+  // QFile returns a negative byte count on read errors.
+  const auto bytesRead = srcFile.read(this->fileBuffer.data(), BUFFERSIZE);
+  if (bytesRead <= 0)
+    return false;
+  this->fileBufferSize = static_cast<uint64_t>(bytesRead);
 
   // Discard all bytes until we find a start code
   this->seekToFirstNAL();
