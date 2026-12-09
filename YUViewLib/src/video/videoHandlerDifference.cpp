@@ -456,6 +456,7 @@ bool videoHandlerDifference::hierarchicalPositionYUV(int                        
   // part)
   const auto [w_in, h_in] = frameSize;
   const auto [subH, subV] = diffYUVFormat.getSubsamplingRatios();
+  const auto chromaSize = diffYUVFormat.getChromaSize(frameSize);
 
   const auto endianness = diffYUVFormat.getEndianness();
 
@@ -465,7 +466,7 @@ bool videoHandlerDifference::hierarchicalPositionYUV(int                        
 
   // Get pointers to the inputs
   const int componentSizeLuma_In   = w_in * h_in;
-  const int componentSizeChroma_In = (w_in / subH) * (h_in / subV);
+  const int componentSizeChroma_In = chromaSize ? chromaSize->area() : 0;
   const int nrBytesLumaPlane_In    = bps_in > 8 ? 2 * componentSizeLuma_In : componentSizeLuma_In;
   const int nrBytesChromaPlane_In =
     bps_in > 8 ? 2 * componentSizeChroma_In : componentSizeChroma_In;
@@ -509,7 +510,7 @@ bool videoHandlerDifference::hierarchicalPositionYUV(int                        
         }
 
         // is this a position at which we have a chroma sample?
-        if (subX % subH == 0 && subY % subV == 0 && subX * subV < w_in)
+        if (chromaSize && subX % subH == 0 && subY % subV == 0 && subX * subV < w_in)
         {
           int valU1 = getValueFromSource(srcU1, subX, bps_in, endianness);
           int valV1 = getValueFromSource(srcV1, subX, bps_in, endianness);
@@ -526,7 +527,7 @@ bool videoHandlerDifference::hierarchicalPositionYUV(int                        
       srcY1 += stride_in;
 
       // is this a position at which we have a chroma line?
-      if (subY % subV == 0)
+      if (chromaSize && subY % subV == 0)
       {
         // Goto the next y line
         srcU1 += strideC_in;

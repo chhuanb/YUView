@@ -3713,7 +3713,8 @@ bool videoHandlerYUV::markDifferencesYUVPlanarToRGB(const QByteArray     &source
   // The luma component has full resolution. The size of each chroma components depends on the
   // subsampling.
   const int componentSizeLuma   = curFrameSize.area();
-  const int componentSizeChroma = getSubsampledSize(curFrameSize, format.getSubsampling()).area();
+  const auto chromaSize = format.getChromaSize(curFrameSize);
+  const int componentSizeChroma = chromaSize ? chromaSize->area() : 0;
 
   // How many bytes are in each component?
   const int nrBytesLumaPlane   = (bps > 8) ? componentSizeLuma * 2 : componentSizeLuma;
@@ -3738,8 +3739,8 @@ bool videoHandlerYUV::markDifferencesYUVPlanarToRGB(const QByteArray     &source
     {
       // Get the U/V difference value. For all values within the sub-block this is constant.
       int uvIndex = (y / subsamplingRatios.vertical) * strideC + x / subsamplingRatios.horizontal;
-      int valU    = getValueFromSource(srcU, uvIndex, bps, format.getEndianness());
-      int valV    = getValueFromSource(srcV, uvIndex, bps, format.getEndianness());
+      const int valU = chromaSize ? getValueFromSource(srcU, uvIndex, bps, format.getEndianness()) : cZero;
+      const int valV = chromaSize ? getValueFromSource(srcV, uvIndex, bps, format.getEndianness()) : cZero;
 
       for (int yInBlock = 0; yInBlock < subsamplingRatios.vertical; yInBlock++)
       {
@@ -3932,8 +3933,10 @@ QImage videoHandlerYUV::calculateDifference(FrameHandler    *item2,
     setValueInBuffer(dstY, diff, idx, diffBitDepth, Endianness::Little);
   }
 
-  // Chroma
-  for (int idx = 0; idx < tmpDiffYUVFormat.getChromaSize(outputSize)->area(); idx++)
+  // Chroma is absent in monochrome frames.
+  const auto chromaSize = tmpDiffYUVFormat.getChromaSize(outputSize);
+  const auto chromaSamples = chromaSize ? chromaSize->area() : 0;
+  for (int idx = 0; idx < chromaSamples; idx++)
   {
     auto valU1 = getValue(srcU1, idx, this->srcPixelFormat);
     auto valU2 = getValue(srcU2, idx, yuvItem2->srcPixelFormat);
