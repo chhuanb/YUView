@@ -272,6 +272,35 @@ jobs:
         7z x decoders.zip
         curl -fL "${env:TEST_ASSET_URL}bitstreams.zip?${env:TEST_ASSET_TOKEN}" -o bitstreams.zip
         7z x bitstreams.zip
+    - name: Prepare FFmpeg 7.1 runtime and MP4 smoke fixture
+      shell: pwsh
+      run: |
+        $arch = if ('${{ matrix.os }}' -like '*arm*') { 'winarm64' } else { 'win64' }
+        $expectedHash = if ($arch -eq 'winarm64') {
+          'd4c07a990ae4a0b185481cba63b2ff1b621fbec39c0c5c8d9b043f5efacfd09d'
+        } else {
+          '0f376f96fb38554ccefb1b2ae9c7c6a7b351f0e60a372b38262c320e8392c5d0'
+        }
+        $archive = "ffmpeg-n7.1.5-12-g1fdbca85aa-$arch-lgpl-shared-7.1"
+        $release = 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-07-31-14-10'
+        $url = $release.Replace('/tag/', '/download/') + "/$archive.zip"
+        curl.exe -fL --retry 3 $url -o ffmpeg-runtime.zip
+        if ($LASTEXITCODE -ne 0) { throw 'Could not download the FFmpeg runtime' }
+        if ((Get-FileHash ffmpeg-runtime.zip -Algorithm SHA256).Hash -ne $expectedHash) {
+          throw 'Unexpected FFmpeg runtime SHA-256'
+        }
+        7z x ffmpeg-runtime.zip -offmpeg-runtime
+        if ($LASTEXITCODE -ne 0) { throw 'Could not extract the FFmpeg runtime' }
+        $runtime = (Resolve-Path "ffmpeg-runtime/$archive").Path
+        $bin = Join-Path $runtime 'bin'
+        $fixture = Join-Path $env:RUNNER_TEMP 'yuview-ffmpeg-smoke.mp4'
+        & (Join-Path $bin 'ffmpeg.exe') -hide_banner -loglevel error -y -f lavfi -i 'color=size=32x32:rate=2' -frames:v 2 -c:v mpeg4 $fixture
+        if ($LASTEXITCODE -ne 0) { throw 'Could not generate the MP4 smoke fixture' }
+        "YUVIEW_FFMPEG_RUNTIME=$runtime" >> $env:GITHUB_ENV
+        "YUVIEW_FFMPEG_FIXTURE=$fixture" >> $env:GITHUB_ENV
+        $bin >> $env:GITHUB_PATH
+        @($release, 'FFmpeg source: https://github.com/FFmpeg/FFmpeg/tree/1fdbca85aa',
+          "Binary archive: $url") | Set-Content (Join-Path $runtime 'YUView-FFmpeg-source.txt')
     - name: Run Unittests
       run: ctest --test-dir build --output-on-failure -V
       env:
@@ -283,9 +312,16 @@ jobs:
         cp ../build/YUViewApp/YUView.exe .
         windeployqt --release --no-compiler-runtime YUView.exe
         cp ../openSSL/*.dll .
-        mkdir decoder
-        cp ..\libde265.dll decoder
-        cp ..\libde265License.txt decoder
+        if ('${{ matrix.os }}' -notlike '*arm*') {
+          mkdir decoder
+          cp ..\libde265.dll decoder
+          cp ..\libde265License.txt decoder
+        }
+        Copy-Item (Join-Path $env:YUVIEW_FFMPEG_RUNTIME 'bin/*.dll') .
+        $noticeDir = New-Item -ItemType Directory 'ffmpeg-licenses'
+        Get-ChildItem -LiteralPath $env:YUVIEW_FFMPEG_RUNTIME -File |
+          Where-Object Name -Match '^(LICENSE|COPYING|README|YUView-FFmpeg-source)' |
+          Copy-Item -Destination $noticeDir.FullName
         cp ../LICENSE.GPL3 .
         cd ..
         python deployment/versioning.py -d deploy -o deploy/versioninfo.txt
