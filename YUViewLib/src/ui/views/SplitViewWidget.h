@@ -228,6 +228,7 @@ protected:
                                  //!< settings window.
 
   void   setMoveOffset(QPointF offset) override;
+  void panWithMouse(const QPoint &start, const QPoint &delta, Qt::KeyboardModifiers modifiers) override;
   QPoint getMoveOffsetCoordinateSystemOrigin(const QPointF zoomPoint = {}) const override;
   void   onZoomRectUpdateOffsetAndZoom(QRectF zoomRect, double additionalZoomFactor) override;
 
