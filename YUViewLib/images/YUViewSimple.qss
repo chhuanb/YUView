@@ -19,8 +19,8 @@ QWidget
     /* The default values for all widgets */
     color: #activeColor;
     background-color: #backgroundColor;
-    /*selection-background-color:#DBA800;*/
-    /*selection-color: #BC9000; */
+    selection-background-color: #highlightColor;
+    selection-color: black;
 }
 
 QWidget:disabled
@@ -93,6 +93,18 @@ QTextEdit
     border-color: #C6C6C6;
     border-style: solid;
     padding: 2px;
+}
+
+QTreeWidget::item:selected
+{
+    background-color: #highlightColor;
+    color: white;
+}
+
+QTreeWidget::item:selected:!active
+{
+    background-color: #highlightColor;
+    color: white;
 }
 
 QPushButton:disabled,
