@@ -47,6 +47,7 @@
 #include <QPainterPath>
 #endif
 #include <QColorDialog>
+#include <QCursor>
 #include <QPainter>
 #include <QSettings>
 #include <QTextDocument>
@@ -215,6 +216,30 @@ void splitViewWidget::paintEvent(QPaintEvent *)
   // Calculate the zoom to use
   const double zoom   = this->zoomFactor;
   const auto   offset = this->moveOffset;
+  const auto zoomFor = [this](const playlistItem *entry) {
+    return std::clamp(zoomFactor * itemZoom(entry).multiplier, ZOOMINGLIMIT.min, ZOOMINGLIMIT.max);
+  };
+  const auto offsetFor = [this](const playlistItem *entry) {
+    return moveOffset + zoomFactor * itemZoom(entry).offsetAtUnitZoom;
+  };
+  const bool showPaneZoom = viewSplitMode == SIDE_BY_SIDE &&
+    std::any_of(item.begin(), item.end(), [this](auto entry) {
+      return itemZoom(entry).multiplier != 1.0;
+    });
+  const auto drawPaneZoom = [&](const QRect &pane, double paneZoom) {
+    if (!showPaneZoom)
+      return;
+    painter.save();
+    painter.setFont(zoomFactorFont);
+    const auto text = QStringLiteral("x") + QString::number(paneZoom, 'g', 4);
+    const auto bounds = painter.fontMetrics().boundingRect(text);
+    const auto textBox = QRect(pane.left() + 6, pane.bottom() - bounds.height() - 10,
+                               bounds.width() + 8, bounds.height() + 4);
+    painter.fillRect(textBox, Qt::white);
+    painter.setPen(Qt::black);
+    painter.drawText(textBox, Qt::AlignCenter, text);
+    painter.restore();
+  };
 
   const bool drawRawValues = showRawData() && !playing;
 
@@ -247,6 +272,7 @@ void splitViewWidget::paintEvent(QPaintEvent *)
     int viewNum = (isSplitting() && item[1]) ? 2 : 1;
     for (int view = 0; view < viewNum; view++)
     {
+      const double zoom = zoomFor(item[view]);
       // Get the size of the item
       double itemSize[2];
       itemSize[0] = item[view]->getSize().width();
@@ -276,6 +302,8 @@ void splitViewWidget::paintEvent(QPaintEvent *)
     for (int i = 0; i < itemCount; ++i)
     {
       const auto pane = panes[i];
+      const double zoom = zoomFor(item[i]);
+      const auto offset = offsetFor(item[i]);
       const auto center = viewSplitMode == SIDE_BY_SIDE ? pane.center() : centerPoints[0];
       painter.save();
       painter.setClipRect(pane);
@@ -287,7 +315,7 @@ void splitViewWidget::paintEvent(QPaintEvent *)
           QFont(SPLITVIEWWIDGET_PIXEL_VALUES_FONT, SPLITVIEWWIDGET_PIXEL_VALUES_FONTSIZE));
         item[i]->drawItem(&painter, frame, zoom, drawRawValues);
       }
-      paintRegularGrid(&painter, item[i]);
+      paintRegularGrid(&painter, item[i], zoom);
 
       if (drawZoomBox && i < zoomBoxPixelUnderCursor.size())
       {
@@ -336,6 +364,7 @@ void splitViewWidget::paintEvent(QPaintEvent *)
 
       if (!playing && item[i]->isLoading())
         drawLoadingMessage(&painter, pane.center());
+      drawPaneZoom(pane, zoom);
       if (drawItemPathAndNameEnabled && item[i]->properties().isFileSource)
       {
         painter.translate(pane.topLeft());
@@ -362,6 +391,8 @@ void splitViewWidget::paintEvent(QPaintEvent *)
     // Draw two items (or less, if less items are selected)
     if (item[0])
     {
+      const double zoom = zoomFor(item[0]);
+      const auto offset = offsetFor(item[0]);
       // Set clipping to the left region
       QRegion clipping = QRegion(0, 0, xSplit, drawArea_botR.y());
       painter.setClipRegion(clipping);
@@ -377,7 +408,7 @@ void splitViewWidget::paintEvent(QPaintEvent *)
         item[0]->drawItem(&painter, frame, zoom, drawRawValues);
       }
 
-      paintRegularGrid(&painter, item[0]);
+      paintRegularGrid(&painter, item[0], zoom);
 
       if (pixelPosInItem[0])
       {
@@ -412,11 +443,14 @@ void splitViewWidget::paintEvent(QPaintEvent *)
       if (!playing && item[0]->isLoading())
         drawLoadingMessage(&painter, QPoint(xSplit / 2, drawArea_botR.y() / 2));
 
+      drawPaneZoom(QRect(0, 0, xSplit, height()), zoom);
       if (drawItemNames)
         drawItemPathAndName(&painter, 0, xSplit, itemNamesToDraw.first);
     }
     if (item[1])
     {
+      const double zoom = zoomFor(item[1]);
+      const auto offset = offsetFor(item[1]);
       // Set clipping to the right region
       QRegion clipping = QRegion(xSplit, 0, drawArea_botR.x() - xSplit, drawArea_botR.y());
       painter.setClipRegion(clipping);
@@ -432,7 +466,7 @@ void splitViewWidget::paintEvent(QPaintEvent *)
         item[1]->drawItem(&painter, frame, zoom, drawRawValues);
       }
 
-      paintRegularGrid(&painter, item[1]);
+      paintRegularGrid(&painter, item[1], zoom);
 
       if (pixelPosInItem[1])
       {
@@ -472,6 +506,7 @@ void splitViewWidget::paintEvent(QPaintEvent *)
         drawLoadingMessage(
           &painter, QPoint(xSplit + (drawArea_botR.x() - xSplit) / 2, drawArea_botR.y() / 2));
 
+      drawPaneZoom(QRect(xSplit, 0, width() - xSplit, height()), zoom);
       if (drawItemNames)
         drawItemPathAndName(&painter, xSplit, drawArea_botR.x() - xSplit, itemNamesToDraw.second);
     }
@@ -496,7 +531,7 @@ void splitViewWidget::paintEvent(QPaintEvent *)
         item[0]->drawItem(&painter, frame, zoom, drawRawValues);
       }
 
-      paintRegularGrid(&painter, item[0]);
+      paintRegularGrid(&painter, item[0], zoom);
 
       if (pixelPosInItem[0])
       {
@@ -583,7 +618,7 @@ void splitViewWidget::paintEvent(QPaintEvent *)
       painter.setClipping(false);
   }
 
-  if (zoom != 1.0)
+  if (!showPaneZoom && zoom != 1.0)
   {
     // Draw the zoom factor
     QString zoomString = QString("x") + QString::number(zoom, 'g', (zoom < 0.5) ? 4 : 2);
@@ -662,13 +697,17 @@ void splitViewWidget::updatePixelPositions()
 
   if (anyItemsSelected && this->drawZoomBox && rect().contains(this->zoomBoxMousePosition))
   {
+    const auto viewZoom = itemZoom(sideBySideItemAt(zoomBoxMousePosition));
+    const auto zoom = std::clamp(zoomFactor * viewZoom.multiplier,
+                                 ZOOMINGLIMIT.min, ZOOMINGLIMIT.max);
     const auto itemCenterMousePos =
-      getMoveOffsetCoordinateSystemOrigin(zoomBoxMousePosition) + moveOffset;
+      getMoveOffsetCoordinateSystemOrigin(zoomBoxMousePosition) + moveOffset +
+      zoomFactor * viewZoom.offsetAtUnitZoom;
 
     // The difference in the item under the mouse (normalized by zoom factor)
     double diffInItem[2] = {
-      (double)(itemCenterMousePos.x() - this->zoomBoxMousePosition.x()) / this->zoomFactor + 0.5,
-      (double)(itemCenterMousePos.y() - this->zoomBoxMousePosition.y()) / this->zoomFactor + 0.5};
+      (double)(itemCenterMousePos.x() - this->zoomBoxMousePosition.x()) / zoom + 0.5,
+      (double)(itemCenterMousePos.y() - this->zoomBoxMousePosition.y()) / zoom + 0.5};
 
     // We now have the pixel difference value for the item under the cursor.
     // We now draw one zoom box per view
@@ -862,18 +901,18 @@ void splitViewWidget::setDrawZoomBox(bool drawZoomBox, bool setOtherViewIfLinked
     update();
 }
 
-void splitViewWidget::paintRegularGrid(QPainter *painter, playlistItem *item)
+void splitViewWidget::paintRegularGrid(QPainter *painter, playlistItem *item, double zoom)
 {
   if (this->regularGridSize == 0)
     return;
 
-  auto itemSize = item->getSize() * this->zoomFactor;
+  auto itemSize = item->getSize() * zoom;
   painter->setPen(regularGridColor);
 
   // Draw horizontal lines
   const auto xMin     = -itemSize.width() / 2;
   const auto xMax     = itemSize.width() / 2;
-  const auto gridZoom = this->regularGridSize * this->zoomFactor;
+  const auto gridZoom = this->regularGridSize * zoom;
   for (int y = 1; y <= (itemSize.height() - 1) / gridZoom; y++)
   {
     int yPos = (-itemSize.height() / 2) + y * gridZoom;
@@ -1133,8 +1172,93 @@ void splitViewWidget::mouseReleaseEvent(QMouseEvent *mouse_event)
 
 void splitViewWidget::wheelEvent(QWheelEvent *event)
 {
-  if (!isViewFrozen)
+  if (isViewFrozen)
+    return;
+
+  if (viewSplitMode != SIDE_BY_SIDE)
+  {
     MoveAndZoomableView::wheelEvent(event);
+    return;
+  }
+
+#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
+  const auto point = event->position().toPoint();
+#else
+  const auto point = event->pos();
+#endif
+  const int delta = event->angleDelta().y();
+  if (viewAction == ViewAction::NONE && delta != 0)
+  {
+    const double factor = delta > 0 ? 1.0 + delta / 120.0 : 1.0 + delta / 240.0;
+    if (event->modifiers().testFlag(Qt::ControlModifier))
+    {
+      if (auto item = sideBySideItemAt(point))
+        zoomItemAt(item, point, factor);
+    }
+    else if (factor > 0)
+      zoom(ZoomMode::TO_VALUE, point, synchronizedZoom(zoomFactor * factor));
+  }
+  event->accept();
+}
+
+splitViewWidget::ItemZoom splitViewWidget::itemZoom(const playlistItem *item) const
+{
+  return viewSplitMode == SIDE_BY_SIDE && item ? itemZooms.value(item->properties().id)
+                                               : ItemZoom{};
+}
+
+playlistItem *splitViewWidget::sideBySideItemAt(const QPoint &point) const
+{
+  if (viewSplitMode != SIDE_BY_SIDE || !playlist || !rect().contains(point))
+    return nullptr;
+
+  const auto items = playlist->getSelectedItems();
+  const int count = visibleItemCount();
+  if (count > 2)
+  {
+    const auto panes = splitPanes(count);
+    for (int i = 0; i < count; ++i)
+      if (panes[i].contains(point))
+        return items[i];
+    return nullptr;
+  }
+
+  const int split = int(rect().right() * splittingPoint);
+  return items[point.x() >= split ? 1 : 0];
+}
+
+void splitViewWidget::zoomItemAt(playlistItem *item, const QPointF &point, double factor)
+{
+  auto state = itemZoom(item);
+  const double currentZoom = std::clamp(zoomFactor * state.multiplier,
+                                         ZOOMINGLIMIT.min, ZOOMINGLIMIT.max);
+  const double newZoom = currentZoom * factor;
+  if (newZoom < ZOOMINGLIMIT.min || newZoom > ZOOMINGLIMIT.max)
+    return;
+
+  const auto origin = getMoveOffsetCoordinateSystemOrigin(point);
+  const auto center = origin + moveOffset + zoomFactor * state.offsetAtUnitZoom;
+  state.offsetAtUnitZoom += (factor - 1.0) * (center - point) / zoomFactor;
+  state.multiplier = newZoom / zoomFactor;
+  itemZooms.insert(item->properties().id, state);
+  updatePixelPositions();
+  update(false, true);
+}
+
+double splitViewWidget::synchronizedZoom(double requestedZoom) const
+{
+  double minimum = ZOOMINGLIMIT.min;
+  double maximum = ZOOMINGLIMIT.max;
+  if (viewSplitMode == SIDE_BY_SIDE && playlist)
+  {
+    for (auto item : playlist->getSelectedItems())
+    {
+      const auto multiplier = itemZoom(item).multiplier;
+      minimum = std::max(minimum, ZOOMINGLIMIT.min / multiplier);
+      maximum = std::min(maximum, ZOOMINGLIMIT.max / multiplier);
+    }
+  }
+  return minimum <= maximum ? std::clamp(requestedZoom, minimum, maximum) : zoomFactor;
 }
 
 void splitViewWidget::setMoveOffset(QPointF offset)
@@ -1176,7 +1300,7 @@ QPoint splitViewWidget::getMoveOffsetCoordinateSystemOrigin(const QPointF zoomPo
     const auto drawAreaBotR = QWidget::rect().bottomRight();
 
     int        xSplit               = int(drawAreaBotR.x() * splittingPoint);
-    const auto zoomPointInRightView = zoomPoint.x() > xSplit;
+    const auto zoomPointInRightView = zoomPoint.x() >= xSplit;
     if (zoomPointInRightView)
     {
       const auto centerOfRightView =
@@ -1351,6 +1475,7 @@ void splitViewWidget::toggleFullScreen(bool)
 
 void splitViewWidget::resetViewInternal()
 {
+  itemZooms.clear();
   this->setSplittingPoint(0.5);
   MoveAndZoomableView::resetViewInternal();
 }
@@ -1361,6 +1486,7 @@ void splitViewWidget::zoomToFitInternal()
     // The playlist was not initialized yet. Nothing to draw (yet)
     return;
 
+  itemZooms.clear();
   this->setMoveOffset(QPoint(0, 0));
 
   auto item = this->playlist->getSelectedItems();
@@ -1709,6 +1835,7 @@ void splitViewWidget::getViewState(QPointF &offset,
 
 void splitViewWidget::setViewState(const QPointF &offset, double zoom, double splitPoint, int mode)
 {
+  itemZooms.clear();
   this->setMoveOffset(offset);
   this->setZoomFactor(zoom);
   this->setSplittingPoint(splitPoint);
@@ -1912,6 +2039,18 @@ bool splitViewWidget::handleKeyPress(QKeyEvent *event)
     if (!this->isMasterView)
       emit signalShowSeparateWindow(false);
     return true;
+  }
+
+  if (viewSplitMode == SIDE_BY_SIDE && controlOnly &&
+      (key == Qt::Key_Plus || key == Qt::Key_BracketRight || key == Qt::Key_Minus))
+  {
+    const auto point = mapFromGlobal(QCursor::pos());
+    if (auto item = sideBySideItemAt(point))
+    {
+      if (!isViewFrozen)
+        zoomItemAt(item, point, key == Qt::Key_Minus ? 0.5 : 2.0);
+      return true;
+    }
   }
 
   return MoveAndZoomableView::handleKeyPress(event);
