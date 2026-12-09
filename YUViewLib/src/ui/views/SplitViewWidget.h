@@ -300,7 +300,7 @@ protected:
   };
   QHash<int, ItemZoom> itemZooms;
   ItemZoom itemZoom(const playlistItem *item) const;
-  void zoomItemAt(playlistItem *item, const QPointF &point, int steps);
+  void zoomItemAt(playlistItem *item, const QPointF &point, int steps, bool fine);
   double synchronizedZoom(double requestedZoom) const;
 
   // Draw a ruler at the top and left that indicate the x and y position of the visible pixels

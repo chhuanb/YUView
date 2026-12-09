@@ -101,7 +101,7 @@ protected:
   void         drawZoomRect(QPainter &painter) const;
   virtual void onZoomIn() {}
   static const Range<double> ZOOMINGLIMIT;
-  static double steppedZoom(double current, int steps);
+  static double steppedZoom(double current, int steps, bool fine = false);
   int takeWheelZoomSteps(int angleDelta);
 
   virtual void   setMoveOffset(QPointF offset);

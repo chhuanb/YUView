@@ -1213,16 +1213,17 @@ void splitViewWidget::wheelEvent(QWheelEvent *event)
     if (const int steps = takeWheelZoomSteps(event->angleDelta().y()))
     {
       const auto item = splitItemAt(point);
+      const bool fine = event->modifiers().testFlag(Qt::ShiftModifier);
       if (event->modifiers().testFlag(Qt::ControlModifier))
       {
         if (item)
-          zoomItemAt(item, point, steps);
+          zoomItemAt(item, point, steps, fine);
       }
       else
       {
         const double referenceZoom = std::clamp(zoomFactor * itemZoom(item).multiplier,
                                                 ZOOMINGLIMIT.min, ZOOMINGLIMIT.max);
-        const double factor = steppedZoom(referenceZoom, steps) / referenceZoom;
+        const double factor = steppedZoom(referenceZoom, steps, fine) / referenceZoom;
         zoom(ZoomMode::TO_VALUE, point, synchronizedZoom(zoomFactor * factor));
       }
     }
@@ -1256,12 +1257,12 @@ playlistItem *splitViewWidget::splitItemAt(const QPoint &point) const
   return items[point.x() >= split ? 1 : 0];
 }
 
-void splitViewWidget::zoomItemAt(playlistItem *item, const QPointF &point, int steps)
+void splitViewWidget::zoomItemAt(playlistItem *item, const QPointF &point, int steps, bool fine)
 {
   auto state = itemZoom(item);
   const double currentZoom = std::clamp(zoomFactor * state.multiplier,
                                          ZOOMINGLIMIT.min, ZOOMINGLIMIT.max);
-  const double newZoom = steppedZoom(currentZoom, steps);
+  const double newZoom = steppedZoom(currentZoom, steps, fine);
   if (newZoom == currentZoom)
     return;
 
@@ -2176,14 +2177,16 @@ bool splitViewWidget::handleKeyPress(QKeyEvent *event)
     return true;
   }
 
-  if (isSplitting() && controlOnly &&
+  if (isSplitting() &&
+      (controlOnly || event->modifiers() == (Qt::ControlModifier | Qt::ShiftModifier)) &&
       (key == Qt::Key_Plus || key == Qt::Key_BracketRight || key == Qt::Key_Minus))
   {
     const auto point = mapFromGlobal(QCursor::pos());
     if (auto item = splitItemAt(point))
     {
       if (!isViewFrozen)
-        zoomItemAt(item, point, key == Qt::Key_Minus ? -1 : 1);
+        zoomItemAt(item, point, key == Qt::Key_Minus ? -1 : 1,
+                   event->modifiers().testFlag(Qt::ShiftModifier));
       return true;
     }
   }

@@ -112,21 +112,12 @@ bool MoveAndZoomableView::handleKeyPress(QKeyEvent *event)
     this->zoomToFitInternal();
     return true;
   }
-  else if (key == Qt::Key_Plus && controlOnly)
+  else if ((controlOnly || event->modifiers() == (Qt::ControlModifier | Qt::ShiftModifier)) &&
+           (key == Qt::Key_Plus || key == Qt::Key_BracketRight || key == Qt::Key_Minus))
   {
-    this->zoom(ZoomMode::IN);
-    return true;
-  }
-  else if (key == Qt::Key_BracketRight && controlOnly)
-  {
-    // This seems to be a bug in the Qt localization routine. On the German keyboard layout this key
-    // is returned if Ctrl + is pressed.
-    this->zoom(ZoomMode::IN);
-    return true;
-  }
-  else if (key == Qt::Key_Minus && controlOnly)
-  {
-    this->zoom(ZoomMode::OUT);
+    const int steps = key == Qt::Key_Minus ? -1 : 1;
+    const bool fine = event->modifiers().testFlag(Qt::ShiftModifier);
+    zoom(ZoomMode::TO_VALUE, QPoint(), steppedZoom(zoomFactor, steps, fine));
     return true;
   }
 
@@ -201,8 +192,11 @@ void MoveAndZoomableView::zoom(MoveAndZoomableView::ZoomMode zoomMode,
     this->onZoomIn();
 }
 
-double MoveAndZoomableView::steppedZoom(double current, int steps)
+double MoveAndZoomableView::steppedZoom(double current, int steps, bool fine)
 {
+  if (!fine)
+    return std::clamp(std::ldexp(current, steps), ZOOMINGLIMIT.min, ZOOMINGLIMIT.max);
+
   constexpr double stepsPerUnit = 10.0;
   const double minimumStepZoom = 1.0 / stepsPerUnit;
   if (steps == 0 || (current < minimumStepZoom && steps < 0))
@@ -236,7 +230,8 @@ void MoveAndZoomableView::wheelEvent(QWheelEvent *event)
 
   if (viewAction == ViewAction::NONE)
     if (const int steps = takeWheelZoomSteps(event->angleDelta().y()))
-      zoom(ZoomMode::TO_VALUE, p, steppedZoom(zoomFactor, steps));
+      zoom(ZoomMode::TO_VALUE, p,
+           steppedZoom(zoomFactor, steps, event->modifiers().testFlag(Qt::ShiftModifier)));
 
   event->accept();
 }
