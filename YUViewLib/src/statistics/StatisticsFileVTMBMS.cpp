@@ -75,92 +75,56 @@ void StatisticsFileVTMBMS::readFrameAndTypePositionsFromFile(std::atomic_bool &b
     bool       fileAtEnd      = false;
     uint64_t   bufferStartPos = 0;
 
+    const QRegularExpression pocRegex(R"(^\s*BlockStat:\s*POC\s+(\d+))");
     QString  lineBuffer;
     uint64_t lineBufferStartPos = 0;
     int      lastPOC            = INT_INVALID;
-    bool     sortingFixed       = false;
+
+    const auto indexLine = [&]() {
+      const auto match = pocRegex.match(lineBuffer);
+      if (!match.hasMatch())
+        return;
+
+      const auto poc = match.captured(1).toInt();
+      if (poc == lastPOC)
+        return;
+
+      lastPOC = poc;
+      {
+        std::lock_guard lock(pocIndexMutex);
+        this->pocStartList[poc] = lineBufferStartPos;
+      }
+      if (poc > this->maxPOC)
+        this->maxPOC = poc;
+      if (const auto fileSize = inputFile.getFileSize(); fileSize && *fileSize > 0)
+        this->parsingProgress = static_cast<double>(lineBufferStartPos) * 100 / *fileSize;
+      emit readPOC(poc);
+    };
 
     while (!fileAtEnd && !breakFunction.load() && !this->abortParsingDestroy)
     {
-      // Fill the buffer
-      auto bufferSize = inputFile.readBytes(inputBuffer, bufferStartPos, STAT_PARSING_BUFFER_SIZE);
+      const auto bufferSize = inputFile.readBytes(inputBuffer, bufferStartPos, STAT_PARSING_BUFFER_SIZE);
       if (bufferSize < 0)
         throw "Error reading bytes";
-      if (bufferSize < STAT_PARSING_BUFFER_SIZE)
-        // Less bytes than the maximum buffer size were read. The file is at the end.
-        // This is the last run of the loop.
-        fileAtEnd = true;
-      // a corrupted file may contain an arbitrary amount of non-\n symbols
-      // prevent lineBuffer overflow by dumping it for such cases
-      if (unsigned(lineBuffer.size()) > STAT_MAX_STRING_SIZE)
-        lineBuffer.clear(); // prevent an overflow here
-      for (size_t i = 0; i < size_t(bufferSize); i++)
+      fileAtEnd = bufferSize < STAT_PARSING_BUFFER_SIZE;
+
+      for (qsizetype i = 0; i < bufferSize; ++i)
       {
-        // Search for '\n' newline characters
-        if (inputBuffer.at(int(i)) == 10)
+        if (inputBuffer.at(i) == '\n')
         {
-          // We found a newline character
-          if (lineBuffer.size() > 0)
-          {
-            // Parse the previous line
-            // get components of this line
-            // get poc using regular expression
-            // need to match this:
-            // BlockStat: POC 1 @( 120,  80) [ 8x 8] MVL0={ -24,  -2}
-            // BlockStat: POC 1 @( 112,  88) [ 8x 8] PredMode=0
-            QRegularExpression pocRegex("BlockStat: POC ([0-9]+)");
-            auto               match = pocRegex.match(lineBuffer);
-            // ignore not matching lines
-            if (match.hasMatch())
-            {
-              auto poc = match.captured(1).toInt();
-
-              if (lastPOC == -1)
-              {
-                // First POC
-                this->pocStartList[poc] = lineBufferStartPos;
-                emit readPOC(poc);
-
-                lastPOC = poc;
-
-                // update number of frames
-                if (poc > this->maxPOC)
-                  this->maxPOC = poc;
-              }
-              else if (poc != lastPOC)
-              {
-                // this is apparently not sorted by POCs and we will not check it further
-                if (!sortingFixed)
-                  sortingFixed = true;
-
-                lastPOC                 = poc;
-                this->pocStartList[poc] = lineBufferStartPos;
-                emit readPOC(poc);
-
-                // update number of frames
-                if (poc > this->maxPOC)
-                  this->maxPOC = poc;
-
-                // Update percent of file parsed
-                if (const auto fileSize = inputFile.getFileSize())
-                  this->parsingProgress = (static_cast<double>(lineBufferStartPos) * 100 /
-                                           static_cast<double>(*fileSize));
-              }
-            }
-          }
-
+          indexLine();
           lineBuffer.clear();
           lineBufferStartPos = bufferStartPos + i + 1;
         }
-        else
-        {
-          // No newline character found
-          lineBuffer.append(inputBuffer.at(int(i)));
-        }
+        else if (lineBuffer.size() < STAT_MAX_STRING_SIZE)
+          lineBuffer.append(inputBuffer.at(i));
       }
 
       bufferStartPos += bufferSize;
     }
+
+    if (fileAtEnd && !lineBuffer.isEmpty())
+      indexLine();
 
     // Parsing complete
     this->parsingProgress = 100.0;
@@ -194,27 +158,32 @@ void StatisticsFileVTMBMS::loadStatisticData(StatisticsData &statisticsData, int
 
     std::unique_lock<std::mutex> lock(statisticsData.accessMutex);
 
-    if (this->pocStartList.count(poc) == 0)
+    uint64_t startPos;
     {
-      // There are no statistics in the file for the given frame and index.
-      statisticsData[typeID] = {};
-      return;
+      std::lock_guard indexLock(pocIndexMutex);
+      const auto found = this->pocStartList.find(poc);
+      if (found == this->pocStartList.end())
+      {
+        statisticsData[typeID] = {};
+        return;
+      }
+      startPos = found->second;
     }
-
-    auto startPos = this->pocStartList[poc];
 
     QTextStream in(this->file.getQFile());
     in.seek(startPos);
 
-    QRegularExpression pocRegex("BlockStat: POC ([0-9]+)");
+    const QRegularExpression pocRegex(R"(^\s*BlockStat:\s*POC\s+(\d+))");
 
     // prepare regex for selected type
     auto &statTypes = statisticsData.getStatisticsTypes();
     auto  statIt    = std::find_if(statTypes.begin(),
                                    statTypes.end(),
                                    [typeID](StatisticsType &t) { return t.typeID == typeID; });
-    Q_ASSERT_X(statIt != statTypes.end(), Q_FUNC_INFO, "Stat type not found.");
-    QRegularExpression typeRegex(" " + statIt->typeName + "="); // for catching lines of the type
+    if (statIt == statTypes.end())
+      return;
+    const QRegularExpression typeRegex(QStringLiteral("\\s") +
+      QRegularExpression::escape(statIt->typeName) + QStringLiteral("\\s*="));
 
     // for extracting scalar value statistics, need to match:
     // BlockStat: POC 1 @( 112,  88) [ 8x 8] PredMode=0
@@ -245,10 +214,12 @@ void StatisticsFileVTMBMS::loadStatisticData(StatisticsData &statisticsData, int
       "POC ([0-9]+) @\\( *([0-9]+), *([0-9]+)\\) *\\[ *([0-9]+)x *([0-9]+)\\] *\\w+={ "
       "*([0-9\\-]+), *([0-9\\-]+), *([0-9\\-]+), *([0-9\\-]+)}");
 
+    const QRegularExpression assignmentSpacing(QStringLiteral("\\s*=\\s*"));
     while (!in.atEnd())
     {
       // read one line
-      auto aLine    = in.readLine();
+      auto aLine = in.readLine().simplified();
+      aLine.replace(assignmentSpacing, QStringLiteral("="));
       auto pocMatch = pocRegex.match(aLine);
       // ignore not matching lines
       if (pocMatch.hasMatch())
@@ -427,21 +398,23 @@ void StatisticsFileVTMBMS::readHeaderFromFile(StatisticsData &statisticsData)
     {
       // read one line
       auto    aLineByteArray = this->file.readLine();
-      QString aLine(aLineByteArray);
-
-      // if we found a non-header line, stop here
-      if (aLine[0] != '#')
+      auto aLine = QString::fromUtf8(aLineByteArray).trimmed();
+      if (aLine.startsWith(QChar(0xFEFF)))
+        aLine = aLine.mid(1).trimmed();
+      if (aLine.isEmpty())
+        continue;
+      if (!aLine.startsWith('#'))
         return;
 
       // extract statistics information from header lines
       // match:
       // # Sequence size: [832x 480]
-      QRegularExpression sequenceSizeRegex("# Sequence size: \\[([0-9]+)x *([0-9]+)\\]");
+      QRegularExpression sequenceSizeRegex(R"(^#\s*Sequence size:\s*\[\s*(\d+)\s*x\s*(\d+)\s*\])");
 
       // match:
       // # Block Statistic Type: MergeFlag; Flag
       QRegularExpression availableStatisticsRegex(
-        "# Block Statistic Type: *([0-9a-zA-Z_]+); *([0-9a-zA-Z]+); *(.*)");
+        R"(^#\s*Block Statistic Type:\s*(\w+)\s*;\s*(\w+)(?:\s*;\s*(.*))?$)");
 
       // get sequence size
       auto sequenceSizeMatch = sequenceSizeRegex.match(aLine);

@@ -32,6 +32,8 @@
 
 #pragma once
 
+#include <mutex>
+
 #include "StatisticsFileBase.h"
 
 namespace stats
@@ -56,6 +58,7 @@ private:
   //! Scan the header: What types are saved in this file?
   void readHeaderFromFile(StatisticsData &statisticsData);
   
+  std::mutex pocIndexMutex;
   std::map<int, uint64_t> pocStartList;
 };
 

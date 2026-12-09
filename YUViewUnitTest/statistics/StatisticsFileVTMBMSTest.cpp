@@ -217,4 +217,26 @@ TEST(StatisticsFileCSV, testCSVFileParsing)
       });
 }
 
+TEST(StatisticsFileVTMBMS, parsesLegacyHeaderAndFinalLineWithoutNewline)
+{
+  const std::string data =
+    "\xEF\xBB\xBF# VTMBMS Block Statistics\r\n"
+    "\r\n"
+    "# Sequence size: [ 64 x 32 ]\r\n"
+    "# Block Statistic Type: MergeFlag; Flag\r\n"
+    "BlockStat: POC 0 @(0, 0) [32x32] MergeFlag=0\r\n"
+    "BlockStat: POC  2 @(32, 0) [32x32] MergeFlag = 1";
+  yuviewTest::TemporaryFile source(ByteVector(data.begin(), data.end()));
+  stats::StatisticsData stats;
+  stats::StatisticsFileVTMBMS file(QString::fromStdString(source.getFilePathString()), stats);
+  EXPECT_EQ(stats.getFrameSize(), Size(64, 32));
+  ASSERT_EQ(stats.getStatisticsTypes().size(), size_t(1));
+  std::atomic_bool cancelled{false};
+  file.readFrameAndTypePositionsFromFile(cancelled);
+  EXPECT_EQ(file.getMaxPoc(), 2);
+  file.loadStatisticData(stats, 2, stats.getStatisticsTypes().front().typeID);
+  yuviewTest::statistics::checkValueList(stats[stats.getStatisticsTypes().front().typeID].valueData,
+                                         {{32, 0, 32, 32, 1}});
+}
+
 } // namespace

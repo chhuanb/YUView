@@ -238,10 +238,9 @@ void playlistItemStatisticsFile::onPOCTypeParsed(int poc, int typeID)
 
 void playlistItemStatisticsFile::onPOCParsed(int poc)
 {
+  this->statisticsData.setFrameIndex(-1);
   if (poc == this->currentDrawnFrameIdx)
     emit SignalItemChanged(true, RECACHE_NONE);
-
-  this->statisticsData.setFrameIndex(-1);
 }
 
 void playlistItemStatisticsFile::createPropertiesWidget()
@@ -276,7 +275,7 @@ void playlistItemStatisticsFile::openStatisticsFile()
     this->backgroundParserFuture.waitForFinished();
   }
 
-  auto suffix = QFileInfo(this->prop.name).suffix();
+  const auto suffix = QFileInfo(this->prop.name).suffix().toLower();
   if (this->openMode == OpenMode::CSVFile ||
       (this->openMode == OpenMode::Extension && suffix == "csv"))
     this->file.reset(new stats::StatisticsFileCSV(this->prop.name, this->statisticsData));
