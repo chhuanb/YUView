@@ -700,7 +700,10 @@ bool PlaybackController::anyDisplayedItemLoading() const
   const auto items = playlist->getSelectedItems();
   const int count = splitViewPrimary->loadedItemCount();
   return std::any_of(items.begin(), items.begin() + count,
-                     [](auto item) { return item->isLoading() || item->isLoadingDoubleBuffer(); });
+                     [this](auto item) {
+                       return !splitViewPrimary->hasPinnedFrame(item) &&
+                              (item->isLoading() || item->isLoadingDoubleBuffer());
+                     });
 }
 
 PlaylistTreeWidget::SelectedItems PlaybackController::playbackItems() const
@@ -712,7 +715,13 @@ PlaylistTreeWidget::SelectedItems PlaybackController::playbackItems() const
   // The first two selections also drive the existing single and side-by-side modes.
   const int count = std::max(2, splitViewPrimary->loadedItemCount());
   std::fill(items.begin() + count, items.end(), nullptr);
-  return items;
+  auto followingItems = items;
+  for (auto &item : followingItems)
+    if (splitViewPrimary->hasPinnedFrame(item))
+      item = nullptr;
+  const bool anyFollowingSequence = std::any_of(followingItems.begin(), followingItems.end(),
+    [](auto item) { return item && item->properties().isIndexedByFrame(); });
+  return anyFollowingSequence ? followingItems : items;
 }
 
 bool PlaybackController::anyItemIndexedByFrame() const

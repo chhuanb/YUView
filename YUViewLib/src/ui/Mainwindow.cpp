@@ -610,6 +610,12 @@ bool MainWindow::handleKeyPress(QKeyEvent *event, bool keyFromSeparateView)
     ui.playbackController->on_playPauseButton_clicked();
     return true;
   }
+  else if (controlOnly && (key == Qt::Key_Left || key == Qt::Key_Right) &&
+           (keyFromSeparateView ? separateViewWindow.splitView.handleKeyPress(event)
+                                : ui.displaySplitView->handleKeyPress(event)))
+  {
+    return true;
+  }
   else if (key == Qt::Key_Right)
   {
     ui.playbackController->nextFrame();

@@ -293,7 +293,7 @@ void VideoCache::startQueuedInteractiveLoads()
     queuedInteractiveLoads[i] = {};
     worker->setJob(load.item, load.frameIndex);
     worker->setWorking(true);
-    worker->processLoadingJob(playing, loadRawData);
+    worker->processLoadingJob(playing && !splitView->hasPinnedFrame(load.item), loadRawData);
   }
 }
 
