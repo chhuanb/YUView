@@ -53,6 +53,7 @@
 #include <QTextDocument>
 #include <QTextLayout>
 #include <algorithm>
+#include <cmath>
 #include <optional>
 
 // The splitter can be grabbed with a certain margin of pixels to the left and right. The margin
@@ -81,7 +82,6 @@ const int     SPLITVIEWWIDGET_SPLITPATH_TOP_OFFSET = 10;
 const QString SPLITVIEWWIDGET_PIXEL_VALUES_FONT     = "helvetica";
 const int     SPLITVIEWWIDGET_PIXEL_VALUES_FONTSIZE = 10;
 // When zooming in or out, you can only step by factors of x
-const int SPLITVIEWWIDGET_ZOOM_STEP_FACTOR = 2;
 // What message is shown when a playlist item is loading.
 const QString SPLITVIEWWIDGET_LOADING_TEXT = "Loading...";
 
@@ -231,7 +231,7 @@ void splitViewWidget::paintEvent(QPaintEvent *)
       return;
     painter.save();
     painter.setFont(zoomFactorFont);
-    const auto text = QStringLiteral("x") + QString::number(paneZoom, 'g', 4);
+    const auto text = QStringLiteral("x") + QString::number(paneZoom, 'g', 7);
     const auto bounds = painter.fontMetrics().boundingRect(text);
     const auto textBox = QRect(pane.left() + 6, pane.bottom() - bounds.height() - 10,
                                bounds.width() + 8, bounds.height() + 4);
@@ -621,7 +621,7 @@ void splitViewWidget::paintEvent(QPaintEvent *)
   if (!showPaneZoom && zoom != 1.0)
   {
     // Draw the zoom factor
-    QString zoomString = QString("x") + QString::number(zoom, 'g', (zoom < 0.5) ? 4 : 2);
+    QString zoomString = QString("x") + QString::number(zoom, 'g', 7);
     painter.setRenderHint(QPainter::TextAntialiasing);
     painter.setPen(QColor(Qt::black));
     painter.setFont(zoomFactorFont);
@@ -1186,17 +1186,24 @@ void splitViewWidget::wheelEvent(QWheelEvent *event)
 #else
   const auto point = event->pos();
 #endif
-  const int delta = event->angleDelta().y();
-  if (viewAction == ViewAction::NONE && delta != 0)
+  if (viewAction == ViewAction::NONE)
   {
-    const double factor = delta > 0 ? 1.0 + delta / 120.0 : 1.0 + delta / 240.0;
-    if (event->modifiers().testFlag(Qt::ControlModifier))
+    if (const int steps = takeWheelZoomSteps(event->angleDelta().y()))
     {
-      if (auto item = sideBySideItemAt(point))
-        zoomItemAt(item, point, factor);
+      const auto item = sideBySideItemAt(point);
+      if (event->modifiers().testFlag(Qt::ControlModifier))
+      {
+        if (item)
+          zoomItemAt(item, point, steps);
+      }
+      else
+      {
+        const double referenceZoom = std::clamp(zoomFactor * itemZoom(item).multiplier,
+                                                ZOOMINGLIMIT.min, ZOOMINGLIMIT.max);
+        const double factor = steppedZoom(referenceZoom, steps) / referenceZoom;
+        zoom(ZoomMode::TO_VALUE, point, synchronizedZoom(zoomFactor * factor));
+      }
     }
-    else if (factor > 0)
-      zoom(ZoomMode::TO_VALUE, point, synchronizedZoom(zoomFactor * factor));
   }
   event->accept();
 }
@@ -1227,15 +1234,16 @@ playlistItem *splitViewWidget::sideBySideItemAt(const QPoint &point) const
   return items[point.x() >= split ? 1 : 0];
 }
 
-void splitViewWidget::zoomItemAt(playlistItem *item, const QPointF &point, double factor)
+void splitViewWidget::zoomItemAt(playlistItem *item, const QPointF &point, int steps)
 {
   auto state = itemZoom(item);
   const double currentZoom = std::clamp(zoomFactor * state.multiplier,
                                          ZOOMINGLIMIT.min, ZOOMINGLIMIT.max);
-  const double newZoom = currentZoom * factor;
-  if (newZoom < ZOOMINGLIMIT.min || newZoom > ZOOMINGLIMIT.max)
+  const double newZoom = steppedZoom(currentZoom, steps);
+  if (newZoom == currentZoom)
     return;
 
+  const double factor = newZoom / currentZoom;
   const auto origin = getMoveOffsetCoordinateSystemOrigin(point);
   const auto center = origin + moveOffset + zoomFactor * state.offsetAtUnitZoom;
   state.offsetAtUnitZoom += (factor - 1.0) * (center - point) / zoomFactor;
@@ -1574,20 +1582,8 @@ void splitViewWidget::zoomToFitInternal()
     }
   }
 
-  // We have a fractional zoom factor but we can only set multiples of
-  // SPLITVIEWWIDGET_ZOOM_STEP_FACTOR. Find the next SPLITVIEWWIDGET_ZOOM_STEP_FACTOR multitude that
-  // fits.
-  double newZoomFactor = 1.0;
-  if (fracZoom < 1.0)
-  {
-    while (newZoomFactor > fracZoom)
-      newZoomFactor /= SPLITVIEWWIDGET_ZOOM_STEP_FACTOR;
-  }
-  else
-  {
-    while (newZoomFactor * SPLITVIEWWIDGET_ZOOM_STEP_FACTOR < fracZoom)
-      newZoomFactor *= SPLITVIEWWIDGET_ZOOM_STEP_FACTOR;
-  }
+  // Round down to a tenth so the frame still fits. Very large frames may need smaller values.
+  const double newZoomFactor = fracZoom >= 0.1 ? std::floor(fracZoom * 10.0) / 10.0 : fracZoom;
 
   if (newZoomFactor < ZOOMINGLIMIT.min || newZoomFactor > ZOOMINGLIMIT.max)
     return;
@@ -2048,7 +2044,7 @@ bool splitViewWidget::handleKeyPress(QKeyEvent *event)
     if (auto item = sideBySideItemAt(point))
     {
       if (!isViewFrozen)
-        zoomItemAt(item, point, key == Qt::Key_Minus ? 0.5 : 2.0);
+        zoomItemAt(item, point, key == Qt::Key_Minus ? -1 : 1);
       return true;
     }
   }

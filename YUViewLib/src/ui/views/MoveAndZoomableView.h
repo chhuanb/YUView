@@ -101,6 +101,8 @@ protected:
   void         drawZoomRect(QPainter &painter) const;
   virtual void onZoomIn() {}
   static const Range<double> ZOOMINGLIMIT;
+  static double steppedZoom(double current, int steps);
+  int takeWheelZoomSteps(int angleDelta);
 
   virtual void   setMoveOffset(QPointF offset);
   virtual QPoint getMoveOffsetCoordinateSystemOrigin(const QPointF zoomPoint = {}) const     = 0;
@@ -124,6 +126,7 @@ protected:
   virtual void onSwipeDown() {}
 
   double    zoomFactor{1.0};
+  int wheelZoomRemainder{0};
   const int ZOOM_STEP_FACTOR = 2;
 
   QPointF moveOffset; //!< The offset that the view was moved
