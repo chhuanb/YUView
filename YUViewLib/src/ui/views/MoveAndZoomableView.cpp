@@ -34,6 +34,7 @@
 
 #include <common/Functions.h>
 
+#include <algorithm>
 #include <cmath>
 
 #include <QGestureEvent>
@@ -156,11 +157,6 @@ void MoveAndZoomableView::updatePaletteIfNeeded()
 
 /* Zoom in/out by one step or to a specific zoom value
  *
- * Zooming is performed in steps of ZOOM_STEP_FACTOR. However, the zoom factor can not be a multiple
- * of ZOOM_STEP_FACTOR in two cases: The used pinched the screen or entered a custom zoom value. If
- * this is the case and a normal zoom operation happens, we "snap back" to a multiple of
- * ZOOM_STEP_FACTOR. E.g.: If the zoom factor currently is 1.9 and we zoom in, it will become 2.
- *
  * \param zoomMode In/out or to a specific value. See ZoomMode.
  * \param zoomPoint After the zoom operation the pixel at zoomPoint shall still be at the same
  * position (zoomPoint) \param newZoomFactor Zoom to this value in case of ZoomMode::TO_VALUE
@@ -169,42 +165,11 @@ void MoveAndZoomableView::zoom(MoveAndZoomableView::ZoomMode zoomMode,
                                QPoint                        zoomPoint,
                                double                        newZoomFactor)
 {
-  double newZoom = 1.0;
-  if (zoomMode == ZoomMode::IN)
-  {
-    if (this->zoomFactor > 1.0)
-    {
-      const double inf = std::numeric_limits<double>::infinity();
-      while (newZoom <= this->zoomFactor && newZoom < inf)
-        newZoom *= ZOOM_STEP_FACTOR;
-    }
-    else
-    {
-      while (newZoom > this->zoomFactor)
-        newZoom /= ZOOM_STEP_FACTOR;
-      newZoom *= ZOOM_STEP_FACTOR;
-    }
-  }
-  else if (zoomMode == ZoomMode::OUT)
-  {
-    if (this->zoomFactor > 1.0)
-    {
-      while (newZoom < zoomFactor)
-        newZoom *= ZOOM_STEP_FACTOR;
-      newZoom /= ZOOM_STEP_FACTOR;
-    }
-    else
-    {
-      while (newZoom >= this->zoomFactor && newZoom > 0.0)
-        newZoom /= ZOOM_STEP_FACTOR;
-    }
-  }
-  else if (zoomMode == ZoomMode::TO_VALUE)
-  {
-    newZoom = newZoomFactor;
-  }
+  const double newZoom = zoomMode == ZoomMode::TO_VALUE
+                           ? newZoomFactor
+                           : steppedZoom(zoomFactor, zoomMode == ZoomMode::IN ? 1 : -1);
 
-  if (newZoom < ZOOMINGLIMIT.min || newZoom > ZOOMINGLIMIT.max)
+  if (newZoom == zoomFactor || newZoom < ZOOMINGLIMIT.min || newZoom > ZOOMINGLIMIT.max)
     return;
 
   // So what is the zoom factor that we use in this step?
@@ -236,6 +201,29 @@ void MoveAndZoomableView::zoom(MoveAndZoomableView::ZoomMode zoomMode,
     this->onZoomIn();
 }
 
+double MoveAndZoomableView::steppedZoom(double current, int steps)
+{
+  constexpr double stepsPerUnit = 10.0;
+  const double minimumStepZoom = 1.0 / stepsPerUnit;
+  if (steps == 0 || (current < minimumStepZoom && steps < 0))
+    return current;
+
+  const double scaled = current * stepsPerUnit;
+  constexpr double roundingTolerance = 1e-9;
+  const double grid = steps > 0 ? std::floor(scaled + roundingTolerance)
+                                : std::ceil(scaled - roundingTolerance);
+  const double next = (grid + steps) / stepsPerUnit;
+  return std::clamp(next, minimumStepZoom, ZOOMINGLIMIT.max);
+}
+
+int MoveAndZoomableView::takeWheelZoomSteps(int angleDelta)
+{
+  constexpr int anglePerStep = 120;
+  const int accumulated = wheelZoomRemainder + angleDelta;
+  wheelZoomRemainder = accumulated % anglePerStep;
+  return accumulated / anglePerStep;
+}
+
 void MoveAndZoomableView::wheelEvent(QWheelEvent *event)
 {
 #if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
@@ -246,16 +234,9 @@ void MoveAndZoomableView::wheelEvent(QWheelEvent *event)
 
   DEBUG_VIEW("MoveAndZoomableView::wheelEvent delta " << event->angleDelta().y() << " pos " << p);
 
-  auto deltaAbs      = std::abs(event->angleDelta().y());
-  auto deltaPositive = event->angleDelta().y() > 0;
-  auto noAction      = (this->viewAction == ViewAction::NONE);
-  if (noAction && deltaAbs > 0)
-  {
-    auto deltaScaled   = (double(deltaAbs) / 120);
-    auto deltaFactor   = (deltaPositive) ? 1.0 + deltaScaled : 1.0 - deltaScaled / 2;
-    auto newZoomFactor = this->zoomFactor * deltaFactor;
-    this->zoom(ZoomMode::TO_VALUE, p, newZoomFactor);
-  }
+  if (viewAction == ViewAction::NONE)
+    if (const int steps = takeWheelZoomSteps(event->angleDelta().y()))
+      zoom(ZoomMode::TO_VALUE, p, steppedZoom(zoomFactor, steps));
 
   event->accept();
 }
