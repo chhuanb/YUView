@@ -199,8 +199,6 @@ void splitViewWidget::paintEvent(QPaintEvent *)
                   << (isMasterView ? " separate widget" : ""));
 
   // Get the current frame to draw
-  const auto frame = playback->getCurrentFrame();
-
   // Is playback running?
   const bool playing = (playback) ? playback->playing() : false;
   // If yes, is is currently stalled because we are waiting for caching of an item to finish first?
@@ -209,6 +207,23 @@ void splitViewWidget::paintEvent(QPaintEvent *)
   // Get the playlist item(s) to draw
   const auto item             = playlist->getSelectedItems();
   const bool anyItemsSelected = item[0] != nullptr || item[1] != nullptr;
+
+  const auto drawPinnedFrame = [this, &painter](const QRect &pane, playlistItem *entry, int frame) {
+    if (!isSplitting() || !hasPinnedFrame(entry))
+      return;
+
+    painter.save();
+    painter.setFont(zoomFactorFont);
+    const QString text = tr("Frame %1 (pinned)").arg(frame);
+    const auto bounds = painter.fontMetrics().boundingRect(text);
+    const QRect box(pane.center().x() - (bounds.width() + 8) / 2,
+                    pane.bottom() - bounds.height() - 10,
+                    bounds.width() + 8, bounds.height() + 4);
+    painter.fillRect(box, Qt::white);
+    painter.setPen(Qt::black);
+    painter.drawText(box, Qt::AlignCenter, text);
+    painter.restore();
+  };
 
   // The x position of the split (if splitting)
   const int xSplit = int(drawArea_botR.x() * splittingPoint);
@@ -304,12 +319,13 @@ void splitViewWidget::paintEvent(QPaintEvent *)
       const auto pane = panes[i];
       const double zoom = zoomFor(item[i]);
       const auto offset = offsetFor(item[i]);
+      const int frame = frameFor(item[i]);
       const auto center = viewSplitMode == SIDE_BY_SIDE ? pane.center() : centerPoints[0];
       painter.save();
       painter.setClipRect(pane);
       painter.save();
       painter.translate(center + offset);
-      if (!waitingForCaching)
+      if (!waitingForCaching || hasPinnedFrame(item[i]))
       {
         painter.setFont(
           QFont(SPLITVIEWWIDGET_PIXEL_VALUES_FONT, SPLITVIEWWIDGET_PIXEL_VALUES_FONTSIZE));
@@ -365,6 +381,7 @@ void splitViewWidget::paintEvent(QPaintEvent *)
       if (!playing && item[i]->isLoading())
         drawLoadingMessage(&painter, pane.center());
       drawPaneZoom(pane, zoom);
+      drawPinnedFrame(pane, item[i], frame);
       if (drawItemPathAndNameEnabled && item[i]->properties().isFileSource)
       {
         painter.translate(pane.topLeft());
@@ -393,6 +410,7 @@ void splitViewWidget::paintEvent(QPaintEvent *)
     {
       const double zoom = zoomFor(item[0]);
       const auto offset = offsetFor(item[0]);
+      const int frame = frameFor(item[0]);
       // Set clipping to the left region
       QRegion clipping = QRegion(0, 0, xSplit, drawArea_botR.y());
       painter.setClipRegion(clipping);
@@ -401,7 +419,7 @@ void splitViewWidget::paintEvent(QPaintEvent *)
       painter.translate(centerPoints[0] + offset);
 
       // Draw the item at position (0,0)
-      if (!waitingForCaching)
+      if (!waitingForCaching || hasPinnedFrame(item[0]))
       {
         painter.setFont(
           QFont(SPLITVIEWWIDGET_PIXEL_VALUES_FONT, SPLITVIEWWIDGET_PIXEL_VALUES_FONTSIZE));
@@ -444,6 +462,7 @@ void splitViewWidget::paintEvent(QPaintEvent *)
         drawLoadingMessage(&painter, QPoint(xSplit / 2, drawArea_botR.y() / 2));
 
       drawPaneZoom(QRect(0, 0, xSplit, height()), zoom);
+      drawPinnedFrame(QRect(0, 0, xSplit, height()), item[0], frame);
       if (drawItemNames)
         drawItemPathAndName(&painter, 0, xSplit, itemNamesToDraw.first);
     }
@@ -451,6 +470,7 @@ void splitViewWidget::paintEvent(QPaintEvent *)
     {
       const double zoom = zoomFor(item[1]);
       const auto offset = offsetFor(item[1]);
+      const int frame = frameFor(item[1]);
       // Set clipping to the right region
       QRegion clipping = QRegion(xSplit, 0, drawArea_botR.x() - xSplit, drawArea_botR.y());
       painter.setClipRegion(clipping);
@@ -459,7 +479,7 @@ void splitViewWidget::paintEvent(QPaintEvent *)
       painter.translate(centerPoints[1] + offset);
 
       // Draw the item at position (0,0)
-      if (!waitingForCaching)
+      if (!waitingForCaching || hasPinnedFrame(item[1]))
       {
         painter.setFont(
           QFont(SPLITVIEWWIDGET_PIXEL_VALUES_FONT, SPLITVIEWWIDGET_PIXEL_VALUES_FONTSIZE));
@@ -507,6 +527,7 @@ void splitViewWidget::paintEvent(QPaintEvent *)
           &painter, QPoint(xSplit + (drawArea_botR.x() - xSplit) / 2, drawArea_botR.y() / 2));
 
       drawPaneZoom(QRect(xSplit, 0, width() - xSplit, height()), zoom);
+      drawPinnedFrame(QRect(xSplit, 0, width() - xSplit, height()), item[1], frame);
       if (drawItemNames)
         drawItemPathAndName(&painter, xSplit, drawArea_botR.x() - xSplit, itemNamesToDraw.second);
     }
@@ -519,12 +540,13 @@ void splitViewWidget::paintEvent(QPaintEvent *)
     if (item[0])
     {
       centerPoints[0] = drawArea_botR / 2;
+      const int frame = frameFor(item[0]);
 
       // Translate the painter to the position where we want the item to be
       painter.translate(centerPoints[0] + offset);
 
       // Draw the item at position (0,0)
-      if (!waitingForCaching)
+      if (!waitingForCaching || hasPinnedFrame(item[0]))
       {
         painter.setFont(
           QFont(SPLITVIEWWIDGET_PIXEL_VALUES_FONT, SPLITVIEWWIDGET_PIXEL_VALUES_FONTSIZE));
@@ -697,7 +719,7 @@ void splitViewWidget::updatePixelPositions()
 
   if (anyItemsSelected && this->drawZoomBox && rect().contains(this->zoomBoxMousePosition))
   {
-    const auto viewZoom = itemZoom(sideBySideItemAt(zoomBoxMousePosition));
+    const auto viewZoom = itemZoom(splitItemAt(zoomBoxMousePosition));
     const auto zoom = std::clamp(zoomFactor * viewZoom.multiplier,
                                  ZOOMINGLIMIT.min, ZOOMINGLIMIT.max);
     const auto itemCenterMousePos =
@@ -1190,7 +1212,7 @@ void splitViewWidget::wheelEvent(QWheelEvent *event)
   {
     if (const int steps = takeWheelZoomSteps(event->angleDelta().y()))
     {
-      const auto item = sideBySideItemAt(point);
+      const auto item = splitItemAt(point);
       if (event->modifiers().testFlag(Qt::ControlModifier))
       {
         if (item)
@@ -1214,9 +1236,9 @@ splitViewWidget::ItemZoom splitViewWidget::itemZoom(const playlistItem *item) co
                                                : ItemZoom{};
 }
 
-playlistItem *splitViewWidget::sideBySideItemAt(const QPoint &point) const
+playlistItem *splitViewWidget::splitItemAt(const QPoint &point) const
 {
-  if (viewSplitMode != SIDE_BY_SIDE || !playlist || !rect().contains(point))
+  if (!isSplitting() || !playlist || !rect().contains(point))
     return nullptr;
 
   const auto items = playlist->getSelectedItems();
@@ -1278,7 +1300,7 @@ void splitViewWidget::panWithMouse(const QPoint &start,
     if (delta.isNull())
       return;
 
-    if (const auto item = sideBySideItemAt(start))
+    if (const auto item = splitItemAt(start))
       itemZooms[item->properties().id].offsetAtUnitZoom += QPointF(delta) / zoomFactor;
     return;
   }
@@ -1722,7 +1744,7 @@ QImage splitViewWidget::getScreenshot(bool fullItem)
     QPainter painter(&screenshot);
 
     // Get the current frame to draw
-    int frame = playback->getCurrentFrame();
+    const int frame = frameFor(item[0]);
 
     // Translate the painter to the position where we want the item to be
     QPoint center = QRect(QPoint(0, 0), item[0]->getSize()).center();
@@ -1757,7 +1779,8 @@ void splitViewWidget::playbackStarted(int nextFrameIdx)
   const int count = loadedItemCount();
   const int frameIdx = playback->getCurrentFrame();
   for (int i = 0; i < count; ++i)
-    if (items[i]->needsLoading(nextFrameIdx, false) == ItemLoadingState::LoadingNeeded)
+    if (!hasPinnedFrame(items[i]) &&
+        items[i]->needsLoading(nextFrameIdx, false) == ItemLoadingState::LoadingNeeded)
       cache->loadFrame(items[i], frameIdx, i);
 }
 
@@ -1779,19 +1802,20 @@ void splitViewWidget::update(bool newFrame, bool itemRedraw)
     // first.
     const auto items = playlist->getSelectedItems();
     const int count = this->isMasterView ? loadedItemCount() : visibleItemCount();
-    const int frameIdx = playback->getCurrentFrame();
     const bool loadRawData = showRawData() && !playing;
     bool anyLoading = false;
     for (int i = 0; i < count; ++i)
     {
+      const int frameIdx = frameFor(items[i]);
+      const bool pinned = hasPinnedFrame(items[i]);
       const auto state = items[i]->needsLoading(frameIdx, loadRawData);
       if (state == ItemLoadingState::LoadingNeeded)
       {
         if (this->isMasterView)
           cache->loadFrame(items[i], frameIdx, i);
-        anyLoading = true;
+        anyLoading |= !pinned;
       }
-      else if (this->isMasterView && playing &&
+      else if (this->isMasterView && playing && !pinned &&
                state == ItemLoadingState::LoadingNeededDoubleBuffer)
       {
         items[i]->activateDoubleBuffer();
@@ -2032,8 +2056,83 @@ void splitViewWidget::createMenuActions()
                   Qt::CTRL | Qt::Key_F);
 }
 
+const splitViewWidget *splitViewWidget::frameSelectionOwner() const
+{
+  if (isMasterView || !masterView)
+    return this;
+  return getOtherWidget();
+}
+
+bool splitViewWidget::hasPinnedFrame(const playlistItem *item) const
+{
+  if (!item || !item->properties().isIndexedByFrame())
+    return false;
+
+  const auto owner = frameSelectionOwner();
+  if (!owner->pinnedFrames.contains(item->properties().id))
+    return false;
+  if (owner->isSplitting())
+    return true;
+  const auto other = owner->getOtherWidget();
+  return other && other->isVisible() && other->isSplitting();
+}
+
+int splitViewWidget::frameFor(const playlistItem *item) const
+{
+  if (hasPinnedFrame(item))
+  {
+    const auto range = item->properties().startEndRange;
+    if (range.first >= 0 && range.second >= range.first)
+      return std::clamp(frameSelectionOwner()->pinnedFrames.value(item->properties().id),
+                        range.first, range.second);
+  }
+  return playback->getCurrentFrame();
+}
+
+void splitViewWidget::setPinnedFrame(playlistItem *item, std::optional<int> frame)
+{
+  if (!isMasterView && masterView)
+  {
+    getOtherWidget()->setPinnedFrame(item, frame);
+    return;
+  }
+
+  playback->pausePlayback();
+  const int id = item->properties().id;
+  if (frame)
+    pinnedFrames.insert(id, *frame);
+  else
+    pinnedFrames.remove(id);
+  playback->selectionPropertiesChanged(true);
+}
+
 void splitViewWidget::addContextMenuActions(QMenu *menu)
 {
+  const QPointer<playlistItem> item = splitItemAt(mapFromGlobal(QCursor::pos()));
+  if (item && item->properties().isIndexedByFrame())
+  {
+    auto choose = menu->addAction(tr("Set Frame for This Pane..."), this, [this, item]() {
+      if (!item)
+        return;
+      const auto range = item->properties().startEndRange;
+      if (range.first < 0 || range.second < range.first)
+        return;
+      bool accepted = false;
+      const int frame = QInputDialog::getInt(this, tr("Set Frame for This Pane"), tr("Frame index"),
+        std::clamp(frameFor(item), range.first, range.second), range.first, range.second, 1, &accepted);
+      if (accepted && item)
+        setPinnedFrame(item, frame);
+    });
+    choose->setEnabled(!isViewFrozen);
+
+    auto follow = menu->addAction(tr("Follow Playback Frame"), this, [this, item]() {
+      if (item)
+        setPinnedFrame(item, std::nullopt);
+    });
+    follow->setEnabled(!isViewFrozen && hasPinnedFrame(item));
+    menu->addSeparator();
+  }
+
   this->addMenuActions(menu);
   menu->addSeparator();
   MoveAndZoomableView::addContextMenuActions(menu);
@@ -2047,6 +2146,28 @@ bool splitViewWidget::handleKeyPress(QKeyEvent *event)
   int  key         = event->key();
   bool controlOnly = event->modifiers() == Qt::ControlModifier;
 
+  if (controlOnly && (key == Qt::Key_Left || key == Qt::Key_Right))
+  {
+    if (const auto item = splitItemAt(mapFromGlobal(QCursor::pos())))
+    {
+      const auto properties = item->properties();
+      const auto range = properties.startEndRange;
+      if (properties.isIndexedByFrame() && range.first >= 0 && range.second >= range.first)
+      {
+        if (!isViewFrozen)
+        {
+          int frame = std::clamp(frameFor(item), range.first, range.second);
+          if (key == Qt::Key_Left && frame > range.first)
+            --frame;
+          if (key == Qt::Key_Right && frame < range.second)
+            ++frame;
+          setPinnedFrame(item, frame);
+        }
+        return true;
+      }
+    }
+  }
+
   if (key == Qt::Key_W && controlOnly)
   {
     if (!this->isMasterView)
@@ -2058,7 +2179,7 @@ bool splitViewWidget::handleKeyPress(QKeyEvent *event)
       (key == Qt::Key_Plus || key == Qt::Key_BracketRight || key == Qt::Key_Minus))
   {
     const auto point = mapFromGlobal(QCursor::pos());
-    if (auto item = sideBySideItemAt(point))
+    if (auto item = splitItemAt(point))
     {
       if (!isViewFrozen)
         zoomItemAt(item, point, key == Qt::Key_Minus ? -1 : 1);

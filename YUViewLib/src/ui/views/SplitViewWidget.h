@@ -47,6 +47,7 @@
 #include <QProgressDialog>
 #include <QTimer>
 #include <QVector>
+#include <optional>
 
 #include <memory>
 
@@ -105,6 +106,7 @@ public:
   bool isSplitting() const { return viewSplitMode != DISABLED; }
   int visibleItemCount() const;
   int loadedItemCount() const;
+  bool hasPinnedFrame(const playlistItem *item) const;
 
   /// The settings have changed. Reload all settings that affects this widget.
   void updateSettings() override;
@@ -285,7 +287,11 @@ protected:
   // Draw the "Loading..." message (if needed)
   void drawLoadingMessage(QPainter *painter, const QPoint &pos);
   QVector<QRect> splitPanes(int count) const;
-  playlistItem *sideBySideItemAt(const QPoint &point) const;
+  playlistItem *splitItemAt(const QPoint &point) const;
+  const splitViewWidget *frameSelectionOwner() const;
+  int frameFor(const playlistItem *item) const;
+  void setPinnedFrame(playlistItem *item, std::optional<int> frame);
+  QHash<int, int> pinnedFrames;
 
   struct ItemZoom
   {
