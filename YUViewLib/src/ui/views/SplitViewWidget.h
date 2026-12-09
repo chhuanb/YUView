@@ -40,6 +40,7 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QElapsedTimer>
+#include <QHash>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPointer>
@@ -270,7 +271,7 @@ protected:
                           const bool callUpdate           = false);
 
   QColor regularGridColor;
-  void   paintRegularGrid(QPainter *painter, playlistItem *item); //!< paint the grid
+  void   paintRegularGrid(QPainter *painter, playlistItem *item, double zoom); //!< paint the grid
 
   // Pointers to the playlist tree widget, the playback controller and the VideoCache
   QPointer<PlaylistTreeWidget> playlist;
@@ -283,6 +284,17 @@ protected:
   // Draw the "Loading..." message (if needed)
   void drawLoadingMessage(QPainter *painter, const QPoint &pos);
   QVector<QRect> splitPanes(int count) const;
+  playlistItem *sideBySideItemAt(const QPoint &point) const;
+
+  struct ItemZoom
+  {
+    double multiplier{1.0};
+    QPointF offsetAtUnitZoom;
+  };
+  QHash<int, ItemZoom> itemZooms;
+  ItemZoom itemZoom(const playlistItem *item) const;
+  void zoomItemAt(playlistItem *item, const QPointF &point, double factor);
+  double synchronizedZoom(double requestedZoom) const;
 
   // Draw a ruler at the top and left that indicate the x and y position of the visible pixels
   void paintPixelRulersX(QPainter &    painter,
