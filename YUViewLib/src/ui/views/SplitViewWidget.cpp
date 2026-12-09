@@ -51,6 +51,7 @@
 #include <QSettings>
 #include <QTextDocument>
 #include <algorithm>
+#include <optional>
 
 // The splitter can be grabbed with a certain margin of pixels to the left and right. The margin
 // in pixels is calculated depending on the logical DPI of the user using:
@@ -268,16 +269,17 @@ void splitViewWidget::paintEvent(QPaintEvent *)
   }
 
   const int itemCount = visibleItemCount();
-  const auto panes = itemCount > 2 ? comparisonPanes(itemCount) : QVector<QRect>{};
+  const auto panes = itemCount > 2 ? splitPanes(itemCount) : QVector<QRect>{};
   if (!panes.isEmpty())
   {
     for (int i = 0; i < itemCount; ++i)
     {
       const auto pane = panes[i];
+      const auto center = viewSplitMode == SIDE_BY_SIDE ? pane.center() : centerPoints[0];
       painter.save();
       painter.setClipRect(pane);
       painter.save();
-      painter.translate(centerPoints[0] + offset);
+      painter.translate(center + offset);
       if (!waitingForCaching)
       {
         painter.setFont(
@@ -318,6 +320,16 @@ void splitViewWidget::paintEvent(QPaintEvent *)
                      QRect(QPoint(0, 0), item[i]->getSize()).contains(pixel),
                      zoom,
                      playing);
+        painter.restore();
+      }
+
+      if (viewSplitMode == SIDE_BY_SIDE)
+      {
+        painter.save();
+        painter.translate(pane.topLeft());
+        const auto localCenter = center - pane.topLeft();
+        paintPixelRulersX(painter, item[i], 0, pane.width(), zoom, localCenter, offset);
+        paintPixelRulersY(painter, item[i], pane.height(), 0, zoom, localCenter, offset);
         painter.restore();
       }
 
@@ -608,8 +620,7 @@ int splitViewWidget::visibleItemCount() const
     return 0;
 
   const auto items = playlist->getSelectedItems();
-  const int limit = viewSplitMode == COMPARISON ? PlaylistTreeWidget::MaxComparisonItems
-                                               : (isSplitting() ? 2 : 1);
+  const int limit = isSplitting() ? PlaylistTreeWidget::MaxComparisonItems : 1;
   return static_cast<int>(std::count_if(items.begin(), items.begin() + limit,
                                         [](auto item) { return item != nullptr; }));
 }
@@ -624,7 +635,7 @@ int splitViewWidget::loadedItemCount() const
                                      : visibleItemCount();
 }
 
-QVector<QRect> splitViewWidget::comparisonPanes(int count) const
+QVector<QRect> splitViewWidget::splitPanes(int count) const
 {
   const int columns = count == 3 ? 3 : 2;
   const int rows    = count == 4 ? 2 : 1;
@@ -648,40 +659,10 @@ void splitViewWidget::updatePixelPositions()
   const auto item             = playlist->getSelectedItems();
   const bool anyItemsSelected = item[0] != nullptr || item[1] != nullptr;
 
-  // Get the full size of the area that we can draw on (from the paint device base)
-  const auto drawAreaBotR = this->rect().bottomRight();
-
-  // The x position of the split (if splitting)
-  int xSplit = int(drawAreaBotR.x() * splittingPoint);
-
-  // First determine the center points per of each view
-  QPoint centerPoints[2];
-  if (viewSplitMode == COMPARISON || !isSplitting())
-  {
-    // For comparison mode, both items have the same center point, in the middle of the view widget
-    // This is equal to the scenario of not splitting
-    centerPoints[0] = drawAreaBotR / 2;
-    centerPoints[1] = centerPoints[0];
-  }
-  else
-  {
-    // For side by side mode, the center points are centered in each individual split view
-    const auto y    = drawAreaBotR.y() / 2;
-    centerPoints[0] = QPoint(xSplit / 2, y);
-    centerPoints[1] = QPoint(xSplit + (drawAreaBotR.x() - xSplit) / 2, y);
-  }
-
   if (anyItemsSelected && this->drawZoomBox && rect().contains(this->zoomBoxMousePosition))
   {
-    // Is the mouse over the left or the right item? (mouseInLeftOrRightView: false=left,
-    // true=right)
-    const auto xSplit = int(drawAreaBotR.x() * splittingPoint);
-    const bool mouseInLeftOrRightView =
-      (isSplitting() && (this->zoomBoxMousePosition.x() > xSplit));
-
-    // The absolute center point of the item under the cursor
-    const auto itemCenterMousePos = (mouseInLeftOrRightView) ? centerPoints[1] + this->moveOffset
-                                                             : centerPoints[0] + this->moveOffset;
+    const auto itemCenterMousePos =
+      getMoveOffsetCoordinateSystemOrigin(zoomBoxMousePosition) + moveOffset;
 
     // The difference in the item under the mouse (normalized by zoom factor)
     double diffInItem[2] = {
@@ -1182,6 +1163,15 @@ QPoint splitViewWidget::getMoveOffsetCoordinateSystemOrigin(const QPointF zoomPo
 {
   if (viewSplitMode == SIDE_BY_SIDE)
   {
+    const int count = visibleItemCount();
+    if (count > 2)
+    {
+      for (const auto &pane : splitPanes(count))
+        if (pane.contains(zoomPoint.toPoint()))
+          return pane.center();
+      return rect().center();
+    }
+
     const auto drawAreaBotR = QWidget::rect().bottomRight();
 
     int        xSplit               = int(drawAreaBotR.x() * splittingPoint);
@@ -1266,7 +1256,7 @@ bool splitViewWidget::updateMouseCursor(const QPoint &mousePos)
     const int count = visibleItemCount();
     if (count > 2)
     {
-      const auto panes = comparisonPanes(count);
+      const auto panes = splitPanes(count);
       for (int i = 0; i < count; ++i)
       {
         if (panes[i].contains(mousePos) && item[i]->isLoading())
@@ -1407,6 +1397,24 @@ void splitViewWidget::zoomToFitInternal()
     double zoomV = (double)size().height() / virtualItemSize.height();
 
     fracZoom = std::min(zoomH, zoomV);
+  }
+  else if (viewSplitMode == SIDE_BY_SIDE && visibleItemCount() > 2)
+  {
+    const auto panes = splitPanes(visibleItemCount());
+    std::optional<double> fitZoom;
+    for (int i = 0; i < panes.size(); ++i)
+    {
+      const auto itemSize = item[i]->getSize();
+      if (itemSize.isEmpty() || panes[i].isEmpty())
+        continue;
+
+      const auto paneZoom = std::min(double(panes[i].width()) / itemSize.width(),
+                                     double(panes[i].height()) / itemSize.height());
+      fitZoom = std::min(fitZoom.value_or(paneZoom), paneZoom);
+    }
+    if (!fitZoom)
+      return;
+    fracZoom = *fitZoom;
   }
   else if (viewSplitMode == SIDE_BY_SIDE)
   {
@@ -1780,7 +1788,7 @@ void splitViewWidget::createMenuActions()
                   &splitViewWidget::splitViewComparison);
   this->actionSplitView[0].setToolTip("Show only one single Item.");
   this->actionSplitView[1].setToolTip(
-    "Show two items side-by-side so that the same part of each item is visible.");
+    "Show two to four selected items, each centered in its own pane.");
   this->actionSplitView[2].setToolTip(
     "Compare two to four selected items at the same position. "
     "Drag the split line when comparing two items.");

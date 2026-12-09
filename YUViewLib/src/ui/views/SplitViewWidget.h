@@ -282,7 +282,7 @@ protected:
 
   // Draw the "Loading..." message (if needed)
   void drawLoadingMessage(QPainter *painter, const QPoint &pos);
-  QVector<QRect> comparisonPanes(int count) const;
+  QVector<QRect> splitPanes(int count) const;
 
   // Draw a ruler at the top and left that indicate the x and y position of the visible pixels
   void paintPixelRulersX(QPainter &    painter,
