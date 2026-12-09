@@ -54,14 +54,16 @@ enum class ComponentDisplayMode
   DisplayAll,
   DisplayY,
   DisplayCb,
-  DisplayCr
+  DisplayCr,
+  DisplayStacked
 };
 
-const EnumMapper<ComponentDisplayMode, 4> ComponentDisplayModeMapper = {
+const EnumMapper<ComponentDisplayMode, 5> ComponentDisplayModeMapper = {
   std::make_pair(ComponentDisplayMode::DisplayAll, "Y'CbCr"),
   std::make_pair(ComponentDisplayMode::DisplayY, "Luma (Y) Only"),
   std::make_pair(ComponentDisplayMode::DisplayCb, "Cb only"),
-  std::make_pair(ComponentDisplayMode::DisplayCr, "Cr only")};
+  std::make_pair(ComponentDisplayMode::DisplayCr, "Cr only"),
+  std::make_pair(ComponentDisplayMode::DisplayStacked, "Y / U / V (vertical)")};
 
 struct ConversionSettings
 {
@@ -95,6 +97,7 @@ public:
   // instead of the image.
   virtual void
   drawFrame(QPainter *painter, int frameIdx, double zoomFactor, bool drawRawData) override;
+  Size getDisplaySize() const override;
 
   // Return the YUV values for the given pixel
   // If a second item is provided, return the difference values to that item at the given position.
@@ -198,6 +201,7 @@ protected:
   virtual void loadFrameForCaching(int frameIndex, QImage &frameToCache) override;
 
 private:
+  void drawStackedPixelValues(QPainter *painter, const QRect &videoRect, double zoomFactor) const;
   // Load the raw YUV data for the given frame index into currentFrameRawYUVData.
   // Return false is loading failed.
   bool loadRawYUVData(int frameIndex);

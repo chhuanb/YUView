@@ -35,7 +35,9 @@
 #include <array>
 #include <utility>
 
+#include <common/YUViewDomElement.h>
 #include <video/yuv/PixelFormatYUV.h>
+#include <video/yuv/videoHandlerYUV.h>
 
 #include "PixelFormatYUVHelper.h"
 
@@ -445,6 +447,48 @@ TEST(PixelFormatYUVTest, testBytesPerFrame_invalidPixelFormat_shouldReturnZero)
     PixelFormatYUV(PackedPixelFormat({.subsampling = Subsampling::YUV_420, .bytePacking = true}));
   EXPECT_FALSE(packedByteFormat.isValid());
   checkInvalidBytesPerFrame(packedByteFormat, size);
+}
+
+TEST(VideoHandlerYUVTest, StacksLumaAndChromaInDisplayOrder)
+{
+  class TestHandler : public videoHandlerYUV
+  {
+  public:
+    const QImage &image() const { return currentImage; }
+  };
+
+  const Size size(4, 4);
+  const PixelFormatYUV format(PlanarPixelFormat({.planeOrder = PlaneOrder::YVU}));
+  QByteArray data(16, char(32));
+  data.append(QByteArray(4, char(224)));
+  data.append(QByteArray(4, char(96)));
+
+  const auto load = [&](ComponentDisplayMode mode) {
+    TestHandler handler;
+    QDomDocument document;
+    YUViewDomElement settings(document.createElement("test"));
+    settings.appendProperiteChild("width", QString::number(size.width));
+    settings.appendProperiteChild("height", QString::number(size.height));
+    settings.appendProperiteChild("pixelFormat", format.getName());
+    settings.appendProperiteChild("componentDisplayMode", ComponentDisplayModeMapper.getName(mode));
+    handler.loadPlaylist(settings);
+
+    QObject::connect(&handler, &videoHandlerYUV::signalRequestRawData, &handler,
+                     [&](int frameIndex, bool) {
+      handler.rawData = data;
+      handler.rawData_frameIndex = frameIndex;
+    });
+    handler.loadFrame(0);
+    EXPECT_EQ(handler.getFrameSize(), size);
+    EXPECT_EQ(handler.getBytesPerFrame(), data.size());
+    return handler.image();
+  };
+
+  const auto stacked = load(ComponentDisplayMode::DisplayStacked);
+  ASSERT_EQ(stacked.size(), QSize(4, 12));
+  EXPECT_EQ(stacked.copy(0, 0, 4, 4), load(ComponentDisplayMode::DisplayY));
+  EXPECT_EQ(stacked.copy(0, 4, 4, 4), load(ComponentDisplayMode::DisplayCb));
+  EXPECT_EQ(stacked.copy(0, 8, 4, 4), load(ComponentDisplayMode::DisplayCr));
 }
 
 } // namespace video::yuv::test
