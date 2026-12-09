@@ -184,9 +184,19 @@ private:
 
   // Two threads with a higher priority that performs interactive loading (if the user is the source
   // of the request)
-  LoadingThread *interactiveThread[2];
-  playlistItem * interactiveItemQueued[2];
-  int            interactiveItemQueued_Idx[2];
+  void startQueuedInteractiveLoads();
+  void removeQueuedInteractiveLoads(const playlistItem *item);
+  bool isLoadingItem(const playlistItem *item) const;
+
+  static constexpr int InteractiveSlots = PlaylistTreeWidget::MaxComparisonItems;
+  std::array<LoadingThread *, InteractiveSlots> interactiveThread{};
+  struct InteractiveLoad
+  {
+    playlistItem *item{};
+    int frameIndex{-1};
+  };
+  std::array<InteractiveLoad, InteractiveSlots> activeInteractiveLoads{};
+  std::array<InteractiveLoad, InteractiveSlots> queuedInteractiveLoads{};
 
   // Get the next item and frame to cache from the queue and push it to the given worker.
   // Return false if there are no more jobs to be pushed.

@@ -46,6 +46,7 @@
 #include <QScopedValueRollback>
 #include <QSettings>
 #include <QTextStream>
+#include <algorithm>
 
 #include "playlistitem/playlistItemCompressedVideo.h"
 #include "playlistitem/playlistItemContainer.h"
@@ -463,9 +464,9 @@ void PlaylistTreeWidget::contextMenuEvent(QContextMenuEvent *event)
   menu.exec(event->globalPos());
 }
 
-std::array<playlistItem *, 2> PlaylistTreeWidget::getSelectedItems() const
+PlaylistTreeWidget::SelectedItems PlaylistTreeWidget::getSelectedItems() const
 {
-  std::array<playlistItem *, 2> result{{nullptr, nullptr}};
+  SelectedItems result{};
   QList<QTreeWidgetItem *>      items = selectedItems();
   unsigned int                  i     = 0;
   for (auto item : items)
@@ -498,10 +499,9 @@ void PlaylistTreeWidget::slotItemChanged(bool redraw, recacheIndicator recache)
   // Check if the calling object is (one of) the currently selected item(s)
   auto     items  = getSelectedItems();
   QObject *sender = QObject::sender();
-  if (sender == items[0] || sender == items[1])
+  if (std::find(items.begin(), items.end(), sender) != items.end())
   {
-    DEBUG_TREE_WIDGET("PlaylistTreeWidget::slotItemChanged sender %s",
-                      sender == items[0] ? "items[0]" : "items[1]");
+    DEBUG_TREE_WIDGET("PlaylistTreeWidget::slotItemChanged selected item");
     // One of the currently selected items send this signal. Inform the playbackController that
     // something might have changed.
     emit selectedItemChanged(redraw);
@@ -519,14 +519,9 @@ void PlaylistTreeWidget::slotItemDoubleBufferLoaded()
   // Check if the calling object is (one of) the currently selected item(s)
   auto     items  = getSelectedItems();
   QObject *sender = QObject::sender();
-  if (sender == items[0])
-    // The first of the currently selected items send this signal.
-    // Inform the playbackController that loading the double buffer of the item finished.
-    emit selectedItemDoubleBufferLoad(0);
-  if (sender == items[1])
-    // The second of the currently selected items send this signal.
-    // Inform the playbackController that loading the double buffer of the item finished.
-    emit selectedItemDoubleBufferLoad(1);
+  for (int i = 0; i < MaxComparisonItems; ++i)
+    if (sender == items[i])
+      emit selectedItemDoubleBufferLoad(i);
 }
 
 void PlaylistTreeWidget::mousePressEvent(QMouseEvent *event)

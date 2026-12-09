@@ -180,7 +180,8 @@ private:
   };
   PlaybackMode playbackMode{PlaybackMode::Stopped};
 
-  bool waitingForItem[2]{false, false};
+  bool anyDisplayedItemLoading() const;
+  PlaylistTreeWidget::SelectedItems playbackItems() const;
   bool playbackWasStalled{false};
   bool waitForCachingOfItem{};
 

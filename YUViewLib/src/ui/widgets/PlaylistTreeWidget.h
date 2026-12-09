@@ -69,7 +69,9 @@ public:
   QModelIndex indexForItem(playlistItem *item) { return indexFromItem((QTreeWidgetItem *)item); }
 
   // Get the first two selected items
-  std::array<playlistItem *, 2> getSelectedItems() const;
+  static constexpr int MaxComparisonItems = 4;
+  using SelectedItems = std::array<playlistItem *, MaxComparisonItems>;
+  SelectedItems getSelectedItems() const;
   // Set (up to two) selected items
   void setSelectedItems(playlistItem *item1, playlistItem *item2);
 

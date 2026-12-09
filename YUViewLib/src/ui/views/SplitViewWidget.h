@@ -45,6 +45,7 @@
 #include <QPointer>
 #include <QProgressDialog>
 #include <QTimer>
+#include <QVector>
 
 #include <memory>
 
@@ -100,7 +101,9 @@ public:
   // line position)
   void getViewState(QPointF &offset, double &zoom, double &splitPoint, int &mode) const;
   void setViewState(const QPointF &offset, double zoom, double splitPoint, int mode);
-  bool isSplitting() { return viewSplitMode != DISABLED; }
+  bool isSplitting() const { return viewSplitMode != DISABLED; }
+  int visibleItemCount() const;
+  int loadedItemCount() const;
 
   /// The settings have changed. Reload all settings that affects this widget.
   void updateSettings() override;
@@ -254,13 +257,11 @@ protected:
 
   //!< Using the current mouse position, calculate the position in the items under the mouse (per
   //!< view)
-  void   updatePixelPositions();
-  void   setZoomBoxPixelUnderCursor(QPoint posA,
-                                    QPoint posB,
-                                    bool   setOtherViewIfLinked = true,
-                                    bool   callUpdate           = false);
-  QPoint zoomBoxPixelUnderCursor[2]; //!< The above function will update this. (The position of the
-                                     //!< pixel under the cursor (per item))
+  void updatePixelPositions();
+  void setZoomBoxPixelUnderCursor(const QVector<QPoint> &positions,
+                                  bool setOtherViewIfLinked = true,
+                                  bool callUpdate = false);
+  QVector<QPoint> zoomBoxPixelUnderCursor{QPoint{}, QPoint{}};
 
   // Regular grid
   int  regularGridSize{0}; //!< The size of each block in the regular grid in pixels
@@ -281,8 +282,7 @@ protected:
 
   // Draw the "Loading..." message (if needed)
   void drawLoadingMessage(QPainter *painter, const QPoint &pos);
-  // True if the "Loading..." message is currently being drawn for one of the two items
-  bool drawingLoadingMessage[2]{false, false};
+  QVector<QRect> comparisonPanes(int count) const;
 
   // Draw a ruler at the top and left that indicate the x and y position of the visible pixels
   void paintPixelRulersX(QPainter &    painter,
