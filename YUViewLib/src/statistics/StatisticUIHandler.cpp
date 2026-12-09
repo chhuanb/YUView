@@ -43,7 +43,6 @@
 #include <QtMath>
 
 #include <common/FunctionsGui.h>
-#include <common/TypedefQtDeprecated.h>
 #include <statistics/StatisticsData.h>
 #include <statistics/StatisticsType.h>
 
@@ -100,7 +99,7 @@ QLayout *StatisticUIHandler::createStatisticsHandlerControls(bool recreateContro
     itemNameCheck->setToolTip(statType.description);
     ui.gridLayout->addWidget(itemNameCheck, int(row + 2), 0);
     connect(
-      itemNameCheck, QCheckBoxStateChanged, this, &StatisticUIHandler::onStatisticsControlChanged);
+      itemNameCheck, &QCheckBox::toggled, this, &StatisticUIHandler::onStatisticsControlChanged);
     itemNameCheckBoxes[0].push_back(itemNameCheck);
 
     // Append the opacity slider
@@ -162,7 +161,7 @@ QWidget *StatisticUIHandler::getSecondaryStatisticsHandlerControls(bool recreate
       itemNameCheck->setChecked(statType.render);
       ui2.gridLayout->addWidget(itemNameCheck, int(row + 2), 0);
       connect(itemNameCheck,
-              QCheckBoxStateChanged,
+              &QCheckBox::toggled,
               this,
               &StatisticUIHandler::onSecondaryStatisticsControlChanged);
       itemNameCheckBoxes[1].push_back(itemNameCheck);
