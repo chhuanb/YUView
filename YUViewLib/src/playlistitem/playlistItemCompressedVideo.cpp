@@ -364,6 +364,14 @@ playlistItemCompressedVideo::playlistItemCompressedVideo(const QString      &com
   this->statisticsUIHandler.setStatisticsData(&this->statisticsData);
 
   this->allocateAndInitializeDecoders(this->displayComponent);
+  if (!this->decodingEnabled && decoder == DecoderEngine::Invalid &&
+      this->decoderEngine == DecoderEngine::Libde265 &&
+      contains(this->possibleDecoders, DecoderEngine::FFMpeg))
+  {
+    this->infoText.clear();
+    this->decoderEngine = DecoderEngine::FFMpeg;
+    this->allocateAndInitializeDecoders(this->displayComponent);
+  }
 }
 
 void playlistItemCompressedVideo::savePlaylist(QDomElement &root, const QDir &playlistDir) const

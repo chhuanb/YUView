@@ -248,7 +248,8 @@ bool FileSourceAnnexBFile::updateBuffer()
   // Save the position of the first byte in this new buffer
   this->bufferStartPosInFile += this->fileBufferSize;
 
-  this->fileBufferSize = srcFile.read(this->fileBuffer.data(), BUFFERSIZE);
+  const auto bytesRead = srcFile.read(this->fileBuffer.data(), BUFFERSIZE);
+  this->fileBufferSize = bytesRead > 0 ? static_cast<uint64_t>(bytesRead) : 0;
   this->posInBuffer    = 0;
 
   DEBUG_ANNEXBFILE("FileSourceAnnexBFile::updateBuffer this->fileBufferSize "
@@ -263,10 +264,11 @@ bool FileSourceAnnexBFile::seek(int64_t pos)
 
   DEBUG_ANNEXBFILE("FileSourceAnnexBFile::seek to " << pos);
   // Seek the file and update the buffer
-  srcFile.seek(pos);
-  this->fileBufferSize = srcFile.read(this->fileBuffer.data(), BUFFERSIZE);
+  if (!srcFile.seek(pos))
+    return false;
+  const auto bytesRead = srcFile.read(this->fileBuffer.data(), BUFFERSIZE);
+  this->fileBufferSize = bytesRead > 0 ? static_cast<uint64_t>(bytesRead) : 0;
   if (this->fileBufferSize == 0)
-    // The file is empty of there was an error reading from the file.
     return false;
   this->bufferStartPosInFile = pos;
   this->posInBuffer          = 0;
