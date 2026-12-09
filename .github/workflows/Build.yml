@@ -279,8 +279,14 @@ jobs:
         cd ../../
         New-Item -ItemType Directory -Force deployment/wix/redist | Out-Null
         Invoke-WebRequest -Uri https://aka.ms/vs/17/release/vc_redist.$REDIST_PLATFORM.exe -OutFile deployment/wix/redist/vc_redist.exe
-        dotnet build deployment/wix/YUView.wixproj --configuration Release -p:PayloadDir="${{ github.workspace }}\deploy" -p:ProductVersion=2.16
-        dotnet build deployment/wix/bundle/YUViewBundle.wixproj --configuration Release -p:ProductVersion=2.16
+        $runNumber = [int]$env:GITHUB_RUN_NUMBER
+        if ($runNumber -lt 1 -or $runNumber -gt 65535) {
+          throw "Workflow run number must fit the MSI build version field: $runNumber"
+        }
+        $msiVersion = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { "2.16.$runNumber" }
+        Write-Host "Building Windows installers for YUView $msiVersion"
+        dotnet build deployment/wix/YUView.wixproj --configuration Release -p:PayloadDir="${{ github.workspace }}\deploy" "-p:ProductVersion=$msiVersion"
+        dotnet build deployment/wix/bundle/YUViewBundle.wixproj --configuration Release "-p:ProductVersion=$msiVersion"
         Copy-Item deployment/wix/bin/Bundle/Release/YUViewSetup.exe ./YUViewSetup-${{ matrix.os }}.exe
     - name: Upload Artifact (Autoupdate)
       if: matrix.autoUpdate == true
@@ -294,6 +300,12 @@ jobs:
       with:
         name: YUView-${{ matrix.os }}.zip
         path: artifacts
+    - name: Upload standalone MSI
+      if: matrix.autoUpdate == true
+      uses: actions/upload-artifact@v7
+      with:
+        name: YUView-${{ matrix.os }}.msi
+        path: deployment/wix/bin/Release/YUViewSetup.msi
     - name: Upload Windows installer Artifact
       if: matrix.autoUpdate == true
       uses: actions/upload-artifact@v7
