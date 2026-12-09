@@ -32,6 +32,8 @@
 
 #include "StatisticUIHandler.h"
 
+#include <algorithm>
+
 #include <QPainter>
 #include <QtGlobal>
 #include <cmath>
@@ -298,6 +300,8 @@ void StatisticUIHandler::deleteSecondaryStatisticsHandlerControls()
 {
   if (secondaryControlsWidget)
     secondaryControlsWidget->deleteLater();
+  secondaryControlsWidget = nullptr;
+  spacerItems[1] = nullptr;
   ui2.clear();
   itemNameCheckBoxes[1].clear();
   itemOpacitySliders[1].clear();
@@ -322,84 +326,49 @@ void StatisticUIHandler::updateStatisticsHandlerControls()
     return;
   }
 
-  // First run a check if all statisticsTypes are identical
-  bool  controlsStillValid = true;
-  auto &statTypes          = this->statisticsData->getStatisticsTypes();
-  if (statTypes.size() != itemNameCheckBoxes[0].size())
-    // There are more or less statistics types as before
-    controlsStillValid = false;
-  else
-  {
-    for (unsigned row = 0; row < statTypes.size(); row++)
-    {
-      if (itemNameCheckBoxes[0][row]->text() != statTypes[row].typeName)
-      {
-        // One of the statistics types changed it's name or the order of statistics types changed.
-        // Either way, we will create new controls.
-        controlsStillValid = false;
-        break;
-      }
-    }
-  }
+  const bool primaryCreated = ui.created();
+  const bool secondaryCreated = ui2.created();
+  if (!primaryCreated && !secondaryCreated)
+    return;
+
+  const auto &existingControls = itemNameCheckBoxes[primaryCreated ? 0 : 1];
+  auto &statTypes = this->statisticsData->getStatisticsTypes();
+  const bool controlsStillValid =
+    statTypes.size() == existingControls.size() &&
+    std::equal(statTypes.begin(), statTypes.end(), existingControls.begin(),
+               [](const auto &type, const auto *checkBox) { return type.typeName == checkBox->text(); });
 
   if (controlsStillValid)
   {
-    // Update the controls from the current settings in statsTypeList
-    onStatisticsControlChanged();
-    if (ui2.created())
+    if (primaryCreated)
+      onStatisticsControlChanged();
+    if (secondaryCreated)
       onSecondaryStatisticsControlChanged();
   }
   else
   {
-    // Delete all old controls
-    for (unsigned i = 0; i < itemNameCheckBoxes[0].size(); i++)
-    {
-      Q_ASSERT(itemNameCheckBoxes[0].size() == itemOpacitySliders[0].size());
-      Q_ASSERT(itemStyleButtons[0].size() == itemOpacitySliders[0].size());
+    const auto removeControls = [this](int panel, QGridLayout *layout) {
+      for (auto *checkBox : itemNameCheckBoxes[panel])
+        delete checkBox;
+      for (auto *slider : itemOpacitySliders[panel])
+        delete slider;
+      for (auto *button : itemStyleButtons[panel])
+        delete button;
+      itemNameCheckBoxes[panel].clear();
+      itemOpacitySliders[panel].clear();
+      itemStyleButtons[panel].clear();
 
-      // Delete the primary controls
-      delete itemNameCheckBoxes[0][i];
-      delete itemOpacitySliders[0][i];
-      delete itemStyleButtons[0][i];
-
-      if (ui2.created())
+      if (auto *spacer = spacerItems[panel])
       {
-        Q_ASSERT(itemNameCheckBoxes[1].size() == itemOpacitySliders[1].size());
-        Q_ASSERT(itemStyleButtons[1].size() == itemOpacitySliders[1].size());
-
-        // Delete the secondary controls
-        delete itemNameCheckBoxes[1][i];
-        delete itemOpacitySliders[1][i];
-        delete itemStyleButtons[1][i];
+        layout->removeItem(spacer);
+        delete spacer;
+        spacerItems[panel] = nullptr;
       }
-    }
-
-    // Delete the spacer items at the bottom.
-    assert(spacerItems[0] != nullptr);
-    ui.gridLayout->removeItem(spacerItems[0]);
-    delete spacerItems[0];
-    spacerItems[0] = nullptr;
-
-    // Delete all pointers to the widgets. The layout has the ownership and removing the
-    // widget should delete it.
-    itemNameCheckBoxes[0].clear();
-    itemOpacitySliders[0].clear();
-    itemStyleButtons[0].clear();
-
-    if (ui2.created())
-    {
-      // Delete all pointers to the widgets. The layout has the ownership and removing the
-      // widget should delete it.
-      itemNameCheckBoxes[1].clear();
-      itemOpacitySliders[1].clear();
-      itemStyleButtons[1].clear();
-
-      // Delete the spacer items at the bottom.
-      assert(spacerItems[1] != nullptr);
-      ui2.gridLayout->removeItem(spacerItems[1]);
-      delete spacerItems[1];
-      spacerItems[1] = nullptr;
-    }
+    };
+    if (primaryCreated)
+      removeControls(0, ui.gridLayout);
+    if (secondaryCreated)
+      removeControls(1, ui2.gridLayout);
 
     // We have a backup of the old statistics types. Maybe some of the old types (with the same
     // name) are still in the new list. If so, we can update the status of those statistics types
@@ -422,7 +391,8 @@ void StatisticUIHandler::updateStatisticsHandlerControls()
     }
 
     // Create new controls
-    createStatisticsHandlerControls(true);
+    if (primaryCreated)
+      createStatisticsHandlerControls(true);
     if (ui2.created())
       getSecondaryStatisticsHandlerControls(true);
   }
