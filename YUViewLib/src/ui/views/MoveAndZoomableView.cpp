@@ -274,6 +274,12 @@ bool MoveAndZoomableView::updateMouseCursor(const QPoint &mousePos)
   return true;
 }
 
+void MoveAndZoomableView::panWithMouse(const QPoint &, const QPoint &delta, Qt::KeyboardModifiers)
+{
+  if (!delta.isNull())
+    setMoveOffset(moveOffset + delta);
+}
+
 void MoveAndZoomableView::mouseMoveEvent(QMouseEvent *mouse_event)
 {
   if (mouse_event->source() == Qt::MouseEventSynthesizedBySystem &&
@@ -300,9 +306,10 @@ void MoveAndZoomableView::mouseMoveEvent(QMouseEvent *mouse_event)
   if (this->viewAction == ViewAction::DRAGGING ||
       this->viewAction == ViewAction::DRAGGING_MOUSE_MOVED)
   {
-    // Calculate the new offset from the center position
-    this->setMoveOffset(viewDraggingStartOffset +
-                        (mouse_event->pos() - this->viewDraggingMousePosStart));
+    const auto position = mouse_event->pos();
+    panWithMouse(viewDraggingMousePosStart.toPoint(), position - lastMouseDragPosition,
+                 mouse_event->modifiers());
+    lastMouseDragPosition = position;
 
     if (this->viewAction == ViewAction::DRAGGING)
     {
@@ -342,17 +349,12 @@ void MoveAndZoomableView::mousePressEvent(QMouseEvent *mouse_event)
   {
     this->viewAction = ViewAction::DRAGGING;
 
-    // Save the position where the user grabbed the item (screen), and the current value of
-    // the moveOffset. So when the user moves the mouse, the new offset is just the old one
-    // plus the difference between the position of the mouse and the position where the
-    // user grabbed the item (screen). The moveOffset will be updated once the user releases
-    // the mouse button and the action is finished.
-    this->viewDraggingMousePosStart = mouse_event->pos();
-    this->viewDraggingStartOffset   = this->moveOffset;
+    // Use incremental motion so changing drag mode during a gesture never replays old motion.
+    lastMouseDragPosition = mouse_event->pos();
+    viewDraggingMousePosStart = lastMouseDragPosition;
 
     DEBUG_VIEW("MoveAndZoomableView::mousePressEvent start dragging posStart "
-               << this->viewDraggingMousePosStart << " startOffset "
-               << this->viewDraggingStartOffset);
+               << viewDraggingMousePosStart);
     mouse_event->accept();
   }
   else if ((mouse_event->button() == Qt::RightButton && mouseMode == MOUSE_LEFT_MOVE) ||
@@ -379,8 +381,8 @@ void MoveAndZoomableView::mouseReleaseEvent(QMouseEvent *mouse_event)
       ((mouse_event->button() == Qt::LeftButton && mouseMode == MOUSE_LEFT_MOVE) ||
        (mouse_event->button() == Qt::RightButton && mouseMode == MOUSE_RIGHT_MOVE)))
   {
-    this->setMoveOffset(this->viewDraggingStartOffset +
-                        (mouse_event->pos() - this->viewDraggingMousePosStart));
+    panWithMouse(viewDraggingMousePosStart.toPoint(),
+                 mouse_event->pos() - lastMouseDragPosition, mouse_event->modifiers());
 
     if (mouse_event->button() == Qt::RightButton && this->viewAction == ViewAction::DRAGGING)
     {

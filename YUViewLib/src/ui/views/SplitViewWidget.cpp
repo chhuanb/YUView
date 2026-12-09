@@ -1269,6 +1269,23 @@ double splitViewWidget::synchronizedZoom(double requestedZoom) const
   return minimum <= maximum ? std::clamp(requestedZoom, minimum, maximum) : zoomFactor;
 }
 
+void splitViewWidget::panWithMouse(const QPoint &start,
+                                  const QPoint &delta,
+                                  Qt::KeyboardModifiers modifiers)
+{
+  if (viewSplitMode == SIDE_BY_SIDE && modifiers.testFlag(Qt::ControlModifier))
+  {
+    if (delta.isNull())
+      return;
+
+    if (const auto item = sideBySideItemAt(start))
+      itemZooms[item->properties().id].offsetAtUnitZoom += QPointF(delta) / zoomFactor;
+    return;
+  }
+
+  MoveAndZoomableView::panWithMouse(start, delta, modifiers);
+}
+
 void splitViewWidget::setMoveOffset(QPointF offset)
 {
   MoveAndZoomableView::setMoveOffset(offset);

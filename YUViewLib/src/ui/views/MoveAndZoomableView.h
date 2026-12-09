@@ -105,6 +105,7 @@ protected:
   int takeWheelZoomSteps(int angleDelta);
 
   virtual void   setMoveOffset(QPointF offset);
+  virtual void panWithMouse(const QPoint &start, const QPoint &delta, Qt::KeyboardModifiers modifiers);
   virtual QPoint getMoveOffsetCoordinateSystemOrigin(const QPointF zoomPoint = {}) const     = 0;
   virtual void   onZoomRectUpdateOffsetAndZoom(QRectF zoomRect, double additionalZoomFactor) = 0;
 
@@ -166,6 +167,7 @@ protected:
 
 private:
   QPointF viewDraggingMousePosStart;
+  QPoint lastMouseDragPosition;
   QPointF viewDraggingStartOffset;
 
   double  pinchStartZoomFactor{1.0};
