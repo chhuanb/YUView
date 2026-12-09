@@ -50,6 +50,7 @@
 #include <QPainter>
 #include <QSettings>
 #include <QTextDocument>
+#include <QTextLayout>
 #include <algorithm>
 #include <optional>
 
@@ -1973,67 +1974,46 @@ QStringPair splitViewWidget::determineItemNamesToDraw(playlistItem *item1, playl
 void splitViewWidget::drawItemPathAndName(QPainter *painter, int posX, int width, QString path)
 {
   DEBUG_LOAD_DRAW("splitViewWidget::drawItemPathAndName");
-  QString drawString;
+  const int availableWidth = width - SPLITVIEWWIDGET_SPLITPATH_PADDING;
+  if (availableWidth <= 0 || path.isEmpty())
+    return;
 
-  auto sep       = QDir::separator();
-  auto pathSplit = path.split(sep);
+  const QFont font(SPLITVIEWWIDGET_SPLITPATH_FONT, SPLITVIEWWIDGET_SPLITPATH_FONTSIZE);
+  const QFontMetrics metrics(font);
+  const int textWidth = std::min(availableWidth, metrics.size(0, path).width());
 
-  // The metrics for evaluating the width of the rendered text
-  QFont valueFont = QFont(SPLITVIEWWIDGET_SPLITPATH_FONT, SPLITVIEWWIDGET_SPLITPATH_FONTSIZE);
-  QFontMetrics metrics(valueFont);
+  // Prefer to break at directory separators, but split long names even without separators.
+  for (int i = path.size() - 1; i >= 0; --i)
+    if (path[i] == QLatin1Char('/') || path[i] == QLatin1Char('\\'))
+      path.insert(i + 1, QChar(ushort(0x200B)));
 
-  QString currentLine = "";
-  if (pathSplit.size() > 0)
+  QTextLayout layout(path, font);
+  QTextOption option;
+  option.setAlignment(Qt::AlignHCenter);
+  option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+  layout.setTextOption(option);
+
+  qreal textHeight = 0;
+  layout.beginLayout();
+  for (auto line = layout.createLine(); line.isValid(); line = layout.createLine())
   {
-    for (auto it = pathSplit.begin(); it != pathSplit.end(); it++)
-    {
-      const bool isLast = (it == pathSplit.end() - 1);
-      if (currentLine.isEmpty())
-      {
-        currentLine = *it;
-        if (!isLast)
-          currentLine += sep;
-      }
-      else
-      {
-        // Will the part fit into the the current line?
-        QString lineTemp = currentLine + *it;
-        if (!isLast)
-          lineTemp += sep;
-        QSize textSize = metrics.size(0, lineTemp);
-        if (textSize.width() > width - SPLITVIEWWIDGET_SPLITPATH_PADDING)
-        {
-          // This won't fit. Put it to the next line
-          drawString += currentLine + "\n";
-          currentLine = *it;
-          if (!isLast)
-            currentLine += sep;
-        }
-        else
-          currentLine = lineTemp;
-      }
-    }
+    line.setLineWidth(textWidth);
+    line.setPosition(QPointF(0, textHeight));
+    textHeight += line.height();
   }
-  if (!currentLine.isEmpty())
-    drawString += currentLine;
+  layout.endLayout();
 
-  // Create the QRect to draw to
-  QSize textSize = metrics.size(0, drawString);
-  QRect textRect;
-  textRect.setSize(textSize);
-  textRect.moveCenter(QPoint(posX + width / 2, 0));
-  textRect.moveTop(SPLITVIEWWIDGET_SPLITPATH_TOP_OFFSET);
-
-  // Draw a rectangle around the text in white with a black border
-  QRect boxRect = textRect + QMargins(5, 5, 5, 5);
+  const QRectF textRect(posX + (width - textWidth) / 2.0,
+                        SPLITVIEWWIDGET_SPLITPATH_TOP_OFFSET,
+                        textWidth,
+                        textHeight);
+  const auto boxRect = textRect.adjusted(-5, -5, 5, 5);
+  painter->save();
   painter->setPen(QPen(Qt::black, 1));
   painter->fillRect(boxRect, Qt::white);
   painter->drawRect(boxRect);
-
-  // Draw the text
-  painter->drawText(textRect, Qt::AlignCenter, drawString);
-
-  return;
+  layout.draw(painter, textRect.topLeft());
+  painter->restore();
 }
 
 void splitViewWidget::testDrawingSpeed()
