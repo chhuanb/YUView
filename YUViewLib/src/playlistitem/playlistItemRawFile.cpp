@@ -505,6 +505,7 @@ void playlistItemRawFile::createPropertiesWidget()
   auto transformationGroup = new QGroupBox(tr("Display transformation"));
   auto rotationLayout      = new QFormLayout(transformationGroup);
   auto rotationCombo  = new QComboBox;
+  rotationCombo->setObjectName(QStringLiteral("rotationCombo"));
   rotationCombo->addItem(tr("No rotation"), 0);
   rotationCombo->addItem(tr("90 degrees clockwise"), 90);
   rotationCombo->addItem(tr("180 degrees clockwise"), 180);
@@ -513,10 +514,12 @@ void playlistItemRawFile::createPropertiesWidget()
   rotationLayout->addRow(tr("Frame rotation"), rotationCombo);
 
   auto mirrorHorizontalCheckBox = new QCheckBox(tr("Mirror horizontally"));
+  mirrorHorizontalCheckBox->setObjectName(QStringLiteral("mirrorHorizontalCheckBox"));
   mirrorHorizontalCheckBox->setChecked(this->mirrorHorizontal);
   rotationLayout->addRow(tr("Mirror transformation"), mirrorHorizontalCheckBox);
 
   auto mirrorVerticalCheckBox = new QCheckBox(tr("Mirror vertically"));
+  mirrorVerticalCheckBox->setObjectName(QStringLiteral("mirrorVerticalCheckBox"));
   mirrorVerticalCheckBox->setChecked(this->mirrorVertical);
   rotationLayout->addRow(QString(), mirrorVerticalCheckBox);
 
