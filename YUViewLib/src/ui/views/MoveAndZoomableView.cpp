@@ -82,6 +82,7 @@ void MoveAndZoomableView::addContextMenuActions(QMenu *menu)
       };
 
   addActionToMenu("Zoom to 1:1", &MoveAndZoomableView::resetView, Qt::CTRL | Qt::Key_0);
+  addActionToMenu("Center Image", &MoveAndZoomableView::centerView);
   addActionToMenu("Zoom to Fit", &MoveAndZoomableView::zoomToFit, Qt::CTRL | Qt::Key_9);
   addActionToMenu("Zoom in", &MoveAndZoomableView::zoomIn, Qt::CTRL | Qt::Key_Plus);
   addActionToMenu("Zoom out", &MoveAndZoomableView::zoomOut, Qt::CTRL | Qt::Key_Minus);
@@ -397,6 +398,9 @@ void MoveAndZoomableView::mouseReleaseEvent(QMouseEvent *mouse_event)
       ((mouse_event->button() == Qt::LeftButton && mouseMode == MOUSE_LEFT_MOVE) ||
        (mouse_event->button() == Qt::RightButton && mouseMode == MOUSE_RIGHT_MOVE)))
   {
+    this->setMoveOffset(this->viewDraggingStartOffset +
+                        (mouse_event->pos() - this->viewDraggingMousePosStart));
+
     if (mouse_event->button() == Qt::RightButton && this->viewAction == ViewAction::DRAGGING)
     {
       QMenu menu(this);
@@ -408,8 +412,6 @@ void MoveAndZoomableView::mouseReleaseEvent(QMouseEvent *mouse_event)
 #endif
     }
 
-    this->setMoveOffset(this->viewDraggingStartOffset +
-                        (mouse_event->pos() - this->viewDraggingMousePosStart));
     this->viewAction = ViewAction::NONE;
     this->update();
 
@@ -765,6 +767,12 @@ void MoveAndZoomableView::zoomToFitInternal()
 {
   this->setMoveOffset(QPoint(0, 0));
   this->setZoomFactor(1.0);
+  update();
+}
+
+void MoveAndZoomableView::centerViewInternal()
+{
+  this->setMoveOffset(QPoint(0, 0));
   update();
 }
 
