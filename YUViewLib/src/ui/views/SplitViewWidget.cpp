@@ -237,7 +237,7 @@ void splitViewWidget::paintEvent(QPaintEvent *)
   const auto offsetFor = [this](const playlistItem *entry) {
     return moveOffset + zoomFactor * itemZoom(entry).offsetAtUnitZoom;
   };
-  const bool showPaneZoom = viewSplitMode == SIDE_BY_SIDE &&
+  const bool showPaneZoom = isSplitting() &&
     std::any_of(item.begin(), item.end(), [this](auto entry) {
       return itemZoom(entry).multiplier != 1.0;
     });
@@ -1197,7 +1197,7 @@ void splitViewWidget::wheelEvent(QWheelEvent *event)
   if (isViewFrozen)
     return;
 
-  if (viewSplitMode != SIDE_BY_SIDE)
+  if (!isSplitting())
   {
     MoveAndZoomableView::wheelEvent(event);
     return;
@@ -1232,7 +1232,7 @@ void splitViewWidget::wheelEvent(QWheelEvent *event)
 
 splitViewWidget::ItemZoom splitViewWidget::itemZoom(const playlistItem *item) const
 {
-  return viewSplitMode == SIDE_BY_SIDE && item ? itemZooms.value(item->properties().id)
+  return isSplitting() && item ? itemZooms.value(item->properties().id)
                                                : ItemZoom{};
 }
 
@@ -1279,7 +1279,7 @@ double splitViewWidget::synchronizedZoom(double requestedZoom) const
 {
   double minimum = ZOOMINGLIMIT.min;
   double maximum = ZOOMINGLIMIT.max;
-  if (viewSplitMode == SIDE_BY_SIDE && playlist)
+  if (isSplitting() && playlist)
   {
     for (auto item : playlist->getSelectedItems())
     {
@@ -1295,7 +1295,7 @@ void splitViewWidget::panWithMouse(const QPoint &start,
                                   const QPoint &delta,
                                   Qt::KeyboardModifiers modifiers)
 {
-  if (viewSplitMode == SIDE_BY_SIDE && modifiers.testFlag(Qt::ControlModifier))
+  if (isSplitting() && modifiers.testFlag(Qt::ControlModifier))
   {
     if (delta.isNull())
       return;
@@ -1956,7 +1956,8 @@ void splitViewWidget::createMenuActions()
     "Show two to four selected items, each centered in its own pane.");
   this->actionSplitView[2].setToolTip(
     "Compare two to four selected items at the same position. "
-    "Drag the split line when comparing two items.");
+    "Drag the split line when comparing two items. "
+    "Hold Ctrl while zooming or panning to control one pane.");
 
   this->actionGridGroup.reset(new QActionGroup(this));
   configureAction(this->actionGrid[0],
@@ -2175,7 +2176,7 @@ bool splitViewWidget::handleKeyPress(QKeyEvent *event)
     return true;
   }
 
-  if (viewSplitMode == SIDE_BY_SIDE && controlOnly &&
+  if (isSplitting() && controlOnly &&
       (key == Qt::Key_Plus || key == Qt::Key_BracketRight || key == Qt::Key_Minus))
   {
     const auto point = mapFromGlobal(QCursor::pos());
