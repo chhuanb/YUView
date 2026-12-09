@@ -239,4 +239,30 @@ TEST(StatisticsFileVTMBMS, parsesLegacyHeaderAndFinalLineWithoutNewline)
                                          {{32, 0, 32, 32, 1}});
 }
 
+TEST(StatisticsFileVTMBMS, parsesWideRangeAndVtmCodingOrder)
+{
+  const std::string data =
+    "# VTMBMS Block Statistics\n"
+    "# Sequence size: [416x 240]\n"
+    "# Block Statistic Type: PredMode; Integer; [0, 4]\n"
+    "# Block Statistic Type: SplitSeries; Integer; [0, 18446744073709551615]\n"
+    "BlockStat: POC 0 @(   0,   0) [32x16] PredMode=1\n"
+    "BlockStat: POC 0 @(   0,   0) [32x16] SplitSeries=2081\n"
+    "BlockStat: POC 32 @(   0,   0) [32x16] PredMode=0\n"
+    "BlockStat: POC 16 @(   0,   0) [32x16] PredMode=2\n";
+  yuviewTest::TemporaryFile source(ByteVector(data.begin(), data.end()));
+  stats::StatisticsData stats;
+  stats::StatisticsFileVTMBMS file(QString::fromStdString(source.getFilePathString()), stats);
+  ASSERT_EQ(stats.getStatisticsTypes().size(), size_t(2));
+  EXPECT_GT(stats.getStatisticsTypes()[1].colorMapper.valueRange.max, 2081);
+
+  std::atomic_bool cancelled{false};
+  file.readFrameAndTypePositionsFromFile(cancelled);
+  EXPECT_EQ(file.getMaxPoc(), 32);
+  file.loadStatisticData(stats, 0, 2);
+  yuviewTest::statistics::checkValueList(stats[2].valueData, {{0, 0, 32, 16, 2081}});
+  file.loadStatisticData(stats, 16, 1);
+  yuviewTest::statistics::checkValueList(stats[1].valueData, {{0, 0, 32, 16, 2}});
+}
+
 } // namespace

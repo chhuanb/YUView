@@ -32,6 +32,8 @@
 
 #include "StatisticsFileVTMBMS.h"
 
+#include <limits>
+
 #include <QRegularExpression>
 #include <QTextStream>
 
@@ -488,8 +490,12 @@ void StatisticsFileVTMBMS::readHeaderFromFile(StatisticsData &statisticsData)
           int                maxVal         = 100;
           if (rangeInfoMatch.hasMatch())
           {
-            minVal = rangeInfoMatch.captured(1).toInt();
-            maxVal = rangeInfoMatch.captured(2).toInt();
+            bool minValid = false;
+            bool maxValid = false;
+            const int parsedMin = rangeInfoMatch.captured(1).toInt(&minValid);
+            const int parsedMax = rangeInfoMatch.captured(2).toInt(&maxValid);
+            minVal = minValid ? parsedMin : std::numeric_limits<int>::min();
+            maxVal = maxValid ? parsedMax : std::numeric_limits<int>::max();
           }
 
           aType.hasValueData    = true;

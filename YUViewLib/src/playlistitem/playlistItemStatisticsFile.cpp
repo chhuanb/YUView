@@ -36,6 +36,7 @@
 #include <QTime>
 #include <QUrl>
 #include <QtConcurrent>
+#include <algorithm>
 #include <cassert>
 #include <iostream>
 
@@ -75,6 +76,14 @@ playlistItemStatisticsFile::playlistItemStatisticsFile(const QString &itemNameOr
   setIcon(0, functionsGui::convertIcon(":img_stats.png"));
 
   this->openStatisticsFile();
+  if (QFileInfo(itemNameOrFileName).suffix().compare("vtmbmsstats", Qt::CaseInsensitive) == 0)
+  {
+    auto &types = this->statisticsData.getStatisticsTypes();
+    const auto firstValue = std::find_if(types.begin(), types.end(),
+                                         [](const auto &type) { return type.hasValueData; });
+    if (firstValue != types.end())
+      firstValue->render = true;
+  }
   this->statisticsUIHandler.setStatisticsData(&this->statisticsData);
 
   connect(&this->statisticsUIHandler,
@@ -238,9 +247,13 @@ void playlistItemStatisticsFile::onPOCTypeParsed(int poc, int typeID)
 
 void playlistItemStatisticsFile::onPOCParsed(int poc)
 {
-  this->statisticsData.setFrameIndex(-1);
-  if (poc == this->currentDrawnFrameIdx)
-    emit SignalItemChanged(true, RECACHE_NONE);
+  const auto previousRange = this->prop.startEndRange;
+  this->prop.startEndRange = indexRange(0, std::max(previousRange.second, poc));
+  const bool refreshFrame = poc == this->currentDrawnFrameIdx;
+  if (refreshFrame)
+    this->statisticsData.setFrameIndex(-1);
+  if (refreshFrame || previousRange != this->prop.startEndRange)
+    emit SignalItemChanged(refreshFrame, RECACHE_NONE);
 }
 
 void playlistItemStatisticsFile::createPropertiesWidget()
