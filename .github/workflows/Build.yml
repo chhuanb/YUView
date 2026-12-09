@@ -95,11 +95,19 @@ jobs:
         cmake -S . -B build -DYUVIEW_BUILD_TESTS=ON
         cmake --build build --parallel 4
     - name: Download/extract test files
+      env:
+        TEST_ASSET_URL: ${{ secrets.AZURE_BLOB_UNITTEST_PATH }}
+        TEST_ASSET_TOKEN: ${{ secrets.AZURE_BLOB_TOKEN }}
       run: |
+        if [[ -z "$TEST_ASSET_URL" || -z "$TEST_ASSET_TOKEN" ]]; then
+          echo "Decoder fixtures unavailable; skipping the two fixture-dependent test suites."
+          echo 'GTEST_FILTER=-decoderHMTest.*:decoderLibde265Test.*' >> "$GITHUB_ENV"
+          exit 0
+        fi
         cd build/YUViewUnitTest
-        curl -L "${{ secrets.AZURE_BLOB_UNITTEST_PATH }}decoders/${{ matrix.os }}.zip?${{ secrets.AZURE_BLOB_TOKEN }}" -o decoders.zip
+        curl -fL "${TEST_ASSET_URL}decoders/${{ matrix.os }}.zip?${TEST_ASSET_TOKEN}" -o decoders.zip
         unzip -qa decoders.zip
-        curl -L "${{ secrets.AZURE_BLOB_UNITTEST_PATH }}bitstreams.zip?${{ secrets.AZURE_BLOB_TOKEN }}" -o bitstreams.zip
+        curl -fL "${TEST_ASSET_URL}bitstreams.zip?${TEST_ASSET_TOKEN}" -o bitstreams.zip
         unzip -qa bitstreams.zip
     - name: Run Unittests
       run: ctest --test-dir build --output-on-failure
@@ -156,11 +164,19 @@ jobs:
         cmake -S . -B build -DYUVIEW_BUILD_TESTS=ON -DCMAKE_PREFIX_PATH="$GITHUB_WORKSPACE/../../YUViewQt/YUViewQt/Qt" -DCMAKE_INSTALL_PREFIX=/usr
         cmake --build build --parallel 4
     - name: Download/extract test files
+      env:
+        TEST_ASSET_URL: ${{ secrets.AZURE_BLOB_UNITTEST_PATH }}
+        TEST_ASSET_TOKEN: ${{ secrets.AZURE_BLOB_TOKEN }}
       run: |
+        if [[ -z "$TEST_ASSET_URL" || -z "$TEST_ASSET_TOKEN" ]]; then
+          echo "Decoder fixtures unavailable; skipping the two fixture-dependent test suites."
+          echo 'GTEST_FILTER=-decoderHMTest.*:decoderLibde265Test.*' >> "$GITHUB_ENV"
+          exit 0
+        fi
         cd build/YUViewUnitTest
-        curl -L "${{ secrets.AZURE_BLOB_UNITTEST_PATH }}decoders/${{ matrix.os }}.zip?${{ secrets.AZURE_BLOB_TOKEN }}" -o decoders.zip
+        curl -fL "${TEST_ASSET_URL}decoders/${{ matrix.os }}.zip?${TEST_ASSET_TOKEN}" -o decoders.zip
         unzip -qa decoders.zip
-        curl -L "${{ secrets.AZURE_BLOB_UNITTEST_PATH }}bitstreams.zip?${{ secrets.AZURE_BLOB_TOKEN }}" -o bitstreams.zip
+        curl -fL "${TEST_ASSET_URL}bitstreams.zip?${TEST_ASSET_TOKEN}" -o bitstreams.zip
         unzip -qa bitstreams.zip
     - name: Run Unittests
       run: ctest --test-dir build --output-on-failure
@@ -199,6 +215,7 @@ jobs:
     if: needs.select-platforms.outputs.windows == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
         autoUpdate: [true, false]
         os: [windows-2022, windows-11-vs2026-arm]
@@ -241,11 +258,19 @@ jobs:
         cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DYUVIEW_BUILD_TESTS=ON -DCMAKE_PREFIX_PATH="${{ github.workspace }}\..\..\YUViewQt\YUViewQt\Qt"
         cmake --build build --parallel
     - name: Download/extract test files
+      env:
+        TEST_ASSET_URL: ${{ secrets.AZURE_BLOB_UNITTEST_PATH }}
+        TEST_ASSET_TOKEN: ${{ secrets.AZURE_BLOB_TOKEN }}
       run: |
+        if (!$env:TEST_ASSET_URL -or !$env:TEST_ASSET_TOKEN) {
+          Write-Host 'Decoder fixtures unavailable; skipping the two fixture-dependent test suites.'
+          'GTEST_FILTER=-decoderHMTest.*:decoderLibde265Test.*' >> $env:GITHUB_ENV
+          exit 0
+        }
         cd build/YUViewUnitTest
-        curl -L "${{ secrets.AZURE_BLOB_UNITTEST_PATH }}decoders/${{ matrix.os }}.zip?${{ secrets.AZURE_BLOB_TOKEN }}" -o decoders.zip
+        curl -fL "${env:TEST_ASSET_URL}decoders/${{ matrix.os }}.zip?${env:TEST_ASSET_TOKEN}" -o decoders.zip
         7z x decoders.zip
-        curl -L "${{ secrets.AZURE_BLOB_UNITTEST_PATH }}bitstreams.zip?${{ secrets.AZURE_BLOB_TOKEN }}" -o bitstreams.zip
+        curl -fL "${env:TEST_ASSET_URL}bitstreams.zip?${env:TEST_ASSET_TOKEN}" -o bitstreams.zip
         7z x bitstreams.zip
     - name: Run Unittests
       run: ctest --test-dir build --output-on-failure -V
