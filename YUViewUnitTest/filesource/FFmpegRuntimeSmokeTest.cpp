@@ -1,9 +1,10 @@
+#include <decoder/decoderFFmpeg.h>
 #include <filesource/FileSourceFFmpegFile.h>
 
 #include <QString>
 #include <gtest/gtest.h>
 
-TEST(FFmpegRuntimeSmokeTest, OpensPackagedMp4)
+TEST(FFmpegRuntimeSmokeTest, DecodesPackagedMp4)
 {
   const auto fixture = qEnvironmentVariable("YUVIEW_FFMPEG_FIXTURE");
   if (fixture.isEmpty())
@@ -12,5 +13,25 @@ TEST(FFmpegRuntimeSmokeTest, OpensPackagedMp4)
   FileSourceFFmpegFile source;
   ASSERT_TRUE(source.openFile(fixture, nullptr, nullptr, false));
   EXPECT_EQ(source.getSequenceSizeSamples(), Size(32, 32));
-  EXPECT_TRUE(source.getNextPacket());
+  decoder::decoderFFmpeg videoDecoder(source.getVideoCodecPar());
+  ASSERT_EQ(videoDecoder.state(), decoder::DecoderState::NeedsMoreData);
+  for (int i = 0; i < 2 && videoDecoder.state() == decoder::DecoderState::NeedsMoreData; ++i)
+  {
+    auto packet = source.getNextPacket();
+    ASSERT_TRUE(packet);
+    videoDecoder.pushAVPacket(packet);
+  }
+  if (videoDecoder.state() == decoder::DecoderState::NeedsMoreData)
+  {
+    FFmpeg::AVPacketWrapper endOfStream;
+    videoDecoder.pushAVPacket(endOfStream);
+  }
+
+  ASSERT_TRUE(videoDecoder.decodeNextFrame());
+  const auto frame = videoDecoder.getRawFrameData();
+  const int lumaSize = 32 * 32;
+  const int chromaSize = 16 * 16;
+  ASSERT_EQ(frame.size(), lumaSize + 2 * chromaSize);
+  EXPECT_EQ(frame.left(lumaSize), QByteArray(lumaSize, '\x10'));
+  EXPECT_EQ(frame.mid(lumaSize), QByteArray(2 * chromaSize, '\x80'));
 }

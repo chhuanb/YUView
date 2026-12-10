@@ -196,38 +196,26 @@ void decoderFFmpeg::copyCurImageToBuffer()
 
   if (const auto pixFmt = this->getPixelFormatYUV())
   {
-    // At first get how many bytes we are going to write
-    const auto nrBytesPerSample = pixFmt->getBitsPerSample() <= 8 ? 1 : 2;
-    const auto nrBytesY         = frameSize.area() * nrBytesPerSample;
-    const auto nrBytesC =
-      getSubsampledSize(frameSize, pixFmt->getSubsampling()).area() * nrBytesPerSample;
-    const auto nrBytes = nrBytesY + 2 * nrBytesC;
+    const auto bytesPerSample = pixFmt->getBitsPerSample() <= 8 ? 1 : 2;
+    const auto planeCount = pixFmt->getNrPlanes();
+    const auto chromaSize = getSubsampledSize(frameSize, pixFmt->getSubsampling());
+    const auto lumaBytes = frameSize.area() * bytesPerSample;
+    const auto chromaBytes = planeCount > 1 ? 2 * chromaSize.area() * bytesPerSample : 0;
+    this->currentOutputBuffer.resize(lumaBytes + chromaBytes + (pixFmt->hasAlpha() ? lumaBytes : 0));
 
-    // Is the output big enough?
-    if (this->currentOutputBuffer.capacity() < nrBytes)
-      this->currentOutputBuffer.resize(nrBytes);
-
-    // Copy line by line. The linesize of the source may be larger than the width of the frame.
-    // This may be because the frame buffer is (8) byte aligned. Also the internal decoded
-    // resolution may be larger than the output frame size.
-    for (int plane = 0; plane < pixFmt->getNrPlanes(); plane++)
+    // FFmpeg may pad each source row. Copy only the visible samples from each plane.
+    auto *dst = this->currentOutputBuffer.data();
+    for (int plane = 0; plane < planeCount; ++plane)
     {
-      const auto component =
-        (plane == 0) ? video::yuv::Component::Luma : video::yuv::Component::Chroma;
-      auto       src         = frame.getData(plane);
-      const auto srcLinesize = frame.getLineSize(plane);
-      auto       dst         = this->currentOutputBuffer.data();
-      if (plane > 0)
-        dst += (nrBytesY + (plane - 1) * nrBytesC);
-
-      const auto subsamplingRatios = pixFmt->getSubsamplingRatios();
-      const auto dstLinesize       = frameSize.width / subsamplingRatios.horizontal;
-      const auto height            = frameSize.height / subsamplingRatios.vertical;
-      for (int y = 0; y < height; y++)
+      const auto planeSize = (plane == 1 || plane == 2) ? chromaSize : frameSize;
+      const auto rowBytes = planeSize.width * bytesPerSample;
+      const auto *src = frame.getData(plane);
+      const auto srcStride = frame.getLineSize(plane);
+      for (int row = 0; row < planeSize.height; ++row)
       {
-        memcpy(dst, src, dstLinesize);
-        dst += dstLinesize;
-        src += srcLinesize;
+        memcpy(dst, src, rowBytes);
+        dst += rowBytes;
+        src += srcStride;
       }
     }
   }
