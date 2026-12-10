@@ -87,5 +87,7 @@ private:
   // Open a file search dialog and return the selected file (or an empty string if no file was selected)
   QStringList getLibraryPath(QString currentFile, QString caption, bool multipleFiles=false);
 
+  QComboBox *decoderLibraryMode{};
+  QComboBox *ffmpegLibraryMode{};
   Ui::SettingsDialog ui;
 };

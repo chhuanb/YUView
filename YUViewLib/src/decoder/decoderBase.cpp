@@ -32,6 +32,8 @@
 
 #include "decoderBase.h"
 
+#include <QCoreApplication>
+#include <QDebug>
 #include <QDir>
 #include <QSettings>
 
@@ -41,7 +43,6 @@ namespace decoder
 // Debug the decoder ( 0:off 1:interactive decoder only 2:caching decoder only 3:both)
 #define DECODERBASE_DEBUG_OUTPUT 0
 #if DECODERBASE_DEBUG_OUTPUT && !NDEBUG
-#include <QDebug>
 #if DECODERBASE_DEBUG_OUTPUT == 1
 #define DEBUG_DECODERBASE                                                                          \
   if (!isCachingDecoder)                                                                           \
@@ -131,82 +132,57 @@ bool decoderBase::checkOrSetBitstreamFormat(const Size           &frameSize,
 
 void decoderBaseSingleLib::loadDecoderLibrary(QString specificLibrary)
 {
-  // Try to load the HM library from the current working directory
-  // Unfortunately relative paths like this do not work: (at least on windows)
-  // library.setFileName(".\\libde265");
+  const auto tryLibrary = [this](const QString &candidate) {
+    this->library.setFileName(candidate);
+    if (!this->library.load())
+      return false;
 
-  bool libLoaded = false;
-
-  // Try the specific library first
-  this->library.setFileName(specificLibrary);
-  this->libraryPath = specificLibrary;
-  libLoaded         = this->library.load();
-
-  if (!libLoaded)
-  {
-    // Try various paths/names next
-    // If the file name is not set explicitly, QLibrary will try to open
-    // the decLibXXX.so file first. Since this has been compiled for linux
-    // it will fail and not even try to open the decLixXXX.dylib.
-    // On windows and linux ommitting the extension works
-    auto libNames = getLibraryNames();
-
-    // Get the additional search path from the settings
-    QSettings settings;
-    settings.beginGroup("Decoders");
-    auto searchPath = settings.value("SearchPath", "").toString();
-    if (!searchPath.endsWith("/"))
-      searchPath.append("/");
-    searchPath.append("%1");
-    settings.endGroup();
-
-    auto const libPaths = QStringList()
-                          << searchPath << QDir::currentPath() + "/%1"
-                          << QDir::currentPath() + "/decoder/%1"
-                          << QDir::currentPath() +
-                               "/libde265/%1" // for legacy installations before the decoders were
-                                              // moved to the "decoders" folder
-                          << QCoreApplication::applicationDirPath() + "/%1"
-                          << QCoreApplication::applicationDirPath() + "/decoder/%1"
-                          << QCoreApplication::applicationDirPath() + "/libde265/%1"
-                          << "%1"; // Try the system directories.
-
-    for (auto &libName : libNames)
+    this->resolveLibraryFunctionPointers();
+    if (this->state() != DecoderState::Error)
     {
-      for (auto &libPath : libPaths)
-      {
-        this->library.setFileName(libPath.arg(libName));
-        this->libraryPath = libPath.arg(libName);
-        libLoaded         = library.load();
-        if (libLoaded)
-          break;
-      }
-      if (libLoaded)
-        break;
+      this->libraryPath = candidate;
+      return true;
     }
+
+    qWarning().noquote() << candidate << this->decoderErrorString();
+    this->library.unload();
+    this->decoderState = DecoderState::NeedsMoreData;
+    this->errorString.clear();
+    return false;
+  };
+
+  QSettings settings;
+  settings.beginGroup("Decoders");
+  const auto names = this->getLibraryNames();
+  QStringList directories;
+  if (settings.value("CustomDecoderLibraries", !is_Q_OS_WIN).toBool())
+  {
+    if (!specificLibrary.isEmpty())
+    {
+      if (tryLibrary(specificLibrary))
+        return;
+      qWarning().noquote() << "Could not use custom decoder library" << specificLibrary
+                           << "- trying automatic paths.";
+    }
+    const auto searchPath = settings.value("SearchPath").toString();
+    if (!searchPath.isEmpty())
+      directories.append(searchPath);
   }
 
-  if (!libLoaded)
+  const auto applicationDir = QCoreApplication::applicationDirPath();
+  directories << applicationDir + "/decoder" << applicationDir << applicationDir + "/libde265";
+  if (!is_Q_OS_WIN)
   {
-    this->libraryPath.clear();
-    auto error = "Error loading library: " + this->library.errorString() + "\n";
-    error += "We could not load one of the supported decoder library (";
-    auto libNames = this->getLibraryNames();
-    for (int i = 0; i < libNames.count(); i++)
-    {
-      if (i == 0)
-        error += libNames[0];
-      else
-        error += ", " + libNames[i];
-    }
-    error += ").\n";
-    error += "\n";
-    error += "We do not ship all of the decoder libraries.\n";
-    error += "You can find download links in Help->Downloads.";
-    return this->setError(error);
+    const auto currentDir = QDir::currentPath();
+    directories << currentDir << currentDir + "/decoder" << currentDir + "/libde265" << QString();
   }
+  for (const auto &directory : directories)
+    for (const auto &name : names)
+      if (tryLibrary(directory.isEmpty() ? name : QDir(directory).absoluteFilePath(name)))
+        return;
 
-  this->resolveLibraryFunctionPointers();
+  this->setError("Could not load a compatible decoder library (" + names.join(", ") +
+                 ").\nSee Help > Downloads for optional decoders.");
 }
 
 } // namespace decoder

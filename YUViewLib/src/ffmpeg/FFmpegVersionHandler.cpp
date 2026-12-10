@@ -333,50 +333,42 @@ void FFmpegVersionHandler::loadFFmpegLibraries()
   if (this->librariesLoaded)
     return;
 
-  // Try to load the ffmpeg libraries from the current working directory and several other
-  // directories. Unfortunately relative paths like "./" do not work: (at least on windows)
-
-  // First try the specific FFMpeg libraries (if set)
   QSettings settings;
   settings.beginGroup("Decoders");
-  auto avFormatLib   = settings.value("FFmpeg.avformat", "").toString();
-  auto avCodecLib    = settings.value("FFmpeg.avcodec", "").toString();
-  auto avUtilLib     = settings.value("FFmpeg.avutil", "").toString();
-  auto swResampleLib = settings.value("FFmpeg.swresample", "").toString();
-  if (!avFormatLib.isEmpty() && //
-      !avCodecLib.isEmpty() &&  //
-      !avUtilLib.isEmpty() &&   //
-      !swResampleLib.isEmpty())
+  if (settings.value("FFmpeg.CustomLibraries", !is_Q_OS_WIN).toBool())
   {
-    this->log("Trying to load the libraries specified in the settings.");
-    this->librariesLoaded =
-        loadFFMpegLibrarySpecific(avFormatLib, avCodecLib, avUtilLib, swResampleLib);
+    const auto avFormat = settings.value("FFmpeg.avformat").toString();
+    const auto avCodec = settings.value("FFmpeg.avcodec").toString();
+    const auto avUtil = settings.value("FFmpeg.avutil").toString();
+    const auto swResample = settings.value("FFmpeg.swresample").toString();
+    if (!avFormat.isEmpty() && !avCodec.isEmpty() && !avUtil.isEmpty() && !swResample.isEmpty())
+    {
+      this->log("Trying the custom FFmpeg libraries.");
+      this->librariesLoaded = loadFFMpegLibrarySpecific(avFormat, avCodec, avUtil, swResample);
+      if (!this->librariesLoaded)
+        this->log("The custom FFmpeg libraries could not be loaded. Trying automatic paths.");
+    }
+    else
+      this->log("The custom FFmpeg paths are incomplete. Trying automatic paths.");
   }
-  else
-    this->log("No ffmpeg libraries were specified in the settings.");
 
   if (!this->librariesLoaded)
   {
-    // Next, we will try some other paths / options
-    QStringList possibilites;
-    auto        decoderSearchPath = settings.value("SearchPath", "").toString();
-    if (!decoderSearchPath.isEmpty())
-      possibilites.append(decoderSearchPath);       // Try the specific search path (if one is set)
-    possibilites.append(QDir::currentPath() + "/"); // Try the current working directory
-    possibilites.append(QDir::currentPath() + "/ffmpeg/");
-    possibilites.append(QCoreApplication::applicationDirPath() +
-                        "/"); // Try the path of the YUView.exe
-    possibilites.append(QCoreApplication::applicationDirPath() + "/ffmpeg/");
-    possibilites.append(
-        ""); // Just try to call QLibrary::load so that the system folder will be searched.
-
-    for (auto path : possibilites)
+    const auto applicationDir = QCoreApplication::applicationDirPath();
+    QStringList paths{applicationDir, applicationDir + "/ffmpeg"};
+    if (!is_Q_OS_WIN)
     {
-      if (path.isEmpty())
-        this->log("Trying to load the libraries in the system path");
-      else
-        this->log("Trying to load the libraries in the path " + path);
-
+      const auto searchPath = settings.value("SearchPath").toString();
+      if (!searchPath.isEmpty())
+        paths.append(searchPath);
+      paths.append(QDir::currentPath());
+      paths.append(QDir::currentPath() + "/ffmpeg");
+      paths.append(QString());
+    }
+    for (const auto &path : paths)
+    {
+      this->log(path.isEmpty() ? "Trying FFmpeg in the system library path."
+                               : "Trying FFmpeg in " + path);
       this->librariesLoaded = loadFFmpegLibraryInPath(path);
       if (this->librariesLoaded)
         break;

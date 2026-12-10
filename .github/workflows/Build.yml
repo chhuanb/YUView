@@ -298,7 +298,7 @@ jobs:
         if ($LASTEXITCODE -ne 0) { throw 'Could not generate the MP4 smoke fixture' }
         "YUVIEW_FFMPEG_RUNTIME=$runtime" >> $env:GITHUB_ENV
         "YUVIEW_FFMPEG_FIXTURE=$fixture" >> $env:GITHUB_ENV
-        $bin >> $env:GITHUB_PATH
+        Copy-Item (Join-Path $bin '*.dll') build/YUViewUnitTest
         @($release, 'FFmpeg source: https://github.com/FFmpeg/FFmpeg/tree/1fdbca85aa',
           "Binary archive: $url") | Set-Content (Join-Path $runtime 'YUView-FFmpeg-source.txt')
     - name: Run Unittests

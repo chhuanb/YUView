@@ -43,6 +43,7 @@
 
 #include <QColorDialog>
 #include <QFileDialog>
+#include <QFormLayout>
 #include <QMessageBox>
 #include <QSettings>
 #include <QTextStream>
@@ -139,6 +140,46 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent)
   settings.beginGroup("Decoders");
   ui.lineEditDecoderPath->setText(settings.value("SearchPath", "").toString());
 
+  auto *modes = new QFormLayout;
+  ui.verticalLayout_3->insertLayout(0, modes);
+  const auto addLibraryMode = [this, modes, &settings](const QString &label,
+                                                       const QString &key) {
+    auto *mode = new QComboBox(ui.tabDecoders);
+    mode->addItems({tr("Automatic"), tr("Custom")});
+    mode->setCurrentIndex(settings.value(key, !is_Q_OS_WIN).toBool() ? 1 : 0);
+    modes->addRow(label, mode);
+    return mode;
+  };
+  this->decoderLibraryMode = addLibraryMode(tr("Decoder libraries"), "CustomDecoderLibraries");
+  this->ffmpegLibraryMode = addLibraryMode(tr("FFmpeg libraries"), "FFmpeg.CustomLibraries");
+
+  const auto updateDecoderPaths = [this](int mode) {
+    const bool custom = mode == 1;
+    ui.lineEditDecoderPath->setEnabled(custom);
+    ui.pushButtonDecoderSelectPath->setEnabled(custom);
+    ui.pushButtonDecoderClearPath->setEnabled(custom);
+    for (auto *group : {ui.groupBoxHEVC, ui.groupBoxVVC, ui.groupBoxAV1})
+    {
+      for (auto *edit : group->findChildren<QLineEdit *>())
+        edit->setEnabled(custom);
+      for (auto *button : group->findChildren<QPushButton *>())
+        button->setEnabled(custom);
+    }
+  };
+  const auto updateFFmpegPaths = [this](int mode) { ui.groupBoxFFMpeg->setEnabled(mode == 1); };
+  connect(this->decoderLibraryMode, &QComboBox::currentIndexChanged, this, updateDecoderPaths);
+  connect(this->ffmpegLibraryMode, &QComboBox::currentIndexChanged, this, updateFFmpegPaths);
+  updateDecoderPaths(this->decoderLibraryMode->currentIndex());
+  updateFFmpegPaths(this->ffmpegLibraryMode->currentIndex());
+
+  const auto applicationDir = QCoreApplication::applicationDirPath();
+  this->decoderLibraryMode->setToolTip(
+      tr("Automatic paths: %1 and the application directory. Actual libraries are listed in File Info.")
+          .arg(QDir::toNativeSeparators(applicationDir + "/decoder")));
+  this->ffmpegLibraryMode->setToolTip(
+      tr("Automatic paths: %1 and its ffmpeg subfolder. Actual libraries are listed in File Info.")
+          .arg(QDir::toNativeSeparators(applicationDir)));
+
   for (const auto &decoder : decoder::DecodersHEVC)
     ui.comboBoxDefaultHEVC->addItem(
         QString::fromStdString(std::string(decoder::DecoderEngineMapper.getName(decoder))));
@@ -228,7 +269,7 @@ void SettingsDialog::on_pushButtonEditPlotBackgroundColor_clicked()
 void SettingsDialog::on_pushButtonDecoderSelectPath_clicked()
 {
   // Use the currently selected dir or the dir to YUView if this one does not exist.
-  auto curDir = QDir(QSettings().value("SearchPath", "").toString());
+  auto curDir = QDir(ui.lineEditDecoderPath->text());
   if (!curDir.exists())
     curDir = QDir::current();
 
@@ -470,6 +511,8 @@ void SettingsDialog::on_pushButtonSave_clicked()
 
   // "Decoders" tab
   settings.beginGroup("Decoders");
+  settings.setValue("CustomDecoderLibraries", this->decoderLibraryMode->currentIndex() == 1);
+  settings.setValue("FFmpeg.CustomLibraries", this->ffmpegLibraryMode->currentIndex() == 1);
   settings.setValue("SearchPath", ui.lineEditDecoderPath->text());
   settings.setValue("DefaultDecoderHEVC", ui.comboBoxDefaultHEVC->currentText());
   settings.setValue("DefaultDecoderVVC", ui.comboBoxDefaultVVC->currentText());

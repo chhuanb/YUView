@@ -50,7 +50,8 @@
 YUViewApplication::YUViewApplication(int argc, char *argv[]) : QApplication(argc, argv)
 {
   QString versionString = QString::fromUtf8(YUVIEW_VERSION);
-  setApplicationName("YUView");
+  setApplicationName(is_Q_OS_WIN ? "YUView 2.16" : "YUView");
+  setApplicationDisplayName("YUView");
   setApplicationVersion(versionString);
   setOrganizationName("Institut für Nachrichtentechnik, RWTH Aachen University");
   setOrganizationDomain("ient.rwth-aachen.de");
@@ -60,6 +61,25 @@ YUViewApplication::YUViewApplication(int argc, char *argv[]) : QApplication(argc
 #endif
 #endif
 
+  if (is_Q_OS_WIN)
+  {
+    QSettings settings;
+    if (!settings.value("MigratedPreferences").toBool())
+    {
+      const QSettings previous(QCoreApplication::organizationName(), "YUView");
+      const QStringList keys{
+        "Theme", "MouseMode", "SplitViewLineStyle", "RepeatMode", "WatchFiles", "AskToSaveOnExit",
+        "ContinuePlaybackOnSequenceSelection", "SavePositionAndZoomPerItem", "AutodetectFileType",
+        "ShowPlaybackControlFullScreen", "ShowFilePathInSplitMode", "ShowPixelValuesHex",
+        "View/BackgroundColor", "View/GridColor", "Plot/BackgroundColor"
+      };
+      for (const auto &key : keys)
+        if (!settings.contains(key) && previous.contains(key))
+          settings.setValue(key, previous.value(key));
+      settings.setValue("MigratedPreferences", true);
+    }
+  }
+
   QStringList args = arguments();
   DEBUG_APP("YUViewApplication args" << args);
 
@@ -68,7 +88,7 @@ YUViewApplication::YUViewApplication(int argc, char *argv[]) : QApplication(argc
   {
     // On mac, we can use the singleInstanceHandler. However, these don't work on windows and linux.
     instance.reset(new singleInstanceHandler);
-    QString appName = "YUView.ient.rwth-aachen.de";
+    const auto appName = QCoreApplication::applicationName() + ".ient.rwth-aachen.de";
     if (instance->isRunning(appName, args.mid(1)))
     {
       // An instance is already running and we passed our command line arguments to it.
