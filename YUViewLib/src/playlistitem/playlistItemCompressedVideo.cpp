@@ -32,6 +32,8 @@
 
 #include "playlistItemCompressedVideo.h"
 
+#include <cmath>
+
 #include <QCheckBox>
 #include <QFormLayout>
 #include <QGroupBox>
@@ -251,8 +253,10 @@ playlistItemCompressedVideo::playlistItemCompressedVideo(const QString      &com
     DEBUG_COMPRESSED("Frame size " << frameSize.width << "x" << frameSize.height);
     formatYuv = this->inputFileAnnexBParser->getPixelFormat();
     DEBUG_COMPRESSED("YUV format " << formatYuv.getName().c_str());
-    this->rawFormat      = video::RawFormat::YUV;
-    this->prop.frameRate = this->inputFileAnnexBParser->getFramerate();
+    this->rawFormat = video::RawFormat::YUV;
+    const auto frameRate = this->inputFileAnnexBParser->getFramerate();
+    if (std::isfinite(frameRate) && frameRate > 0.0)
+      this->prop.frameRate = frameRate;
     DEBUG_COMPRESSED("framerate " << this->prop.frameRate);
     this->prop.startEndRange = indexRange(0, int(this->inputFileAnnexBParser->getNumberPOCs() - 1));
     DEBUG_COMPRESSED("startEndRange (0," << this->inputFileAnnexBParser->getNumberPOCs() << ")");

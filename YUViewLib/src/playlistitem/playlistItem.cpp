@@ -32,6 +32,8 @@
 
 #include "playlistItem.h"
 
+#include <cmath>
+
 #include <QPainter>
 
 unsigned int playlistItem::idCounter = 0;
@@ -123,7 +125,11 @@ void playlistItem::loadPropertiesFromPlaylist(const YUViewDomElement &root, play
   newItem->prop.playlistID = root.findChildValue("id").toInt();
 
   if (newItem->properties().type == Type::Indexed)
-    newItem->prop.frameRate = root.findChildValue("frameRate").toInt();
+  {
+    const auto frameRate = root.findChildValue("frameRate").toDouble();
+    if (std::isfinite(frameRate) && frameRate > 0.0)
+      newItem->prop.frameRate = frameRate;
+  }
   else
     newItem->prop.duration = root.findChildValue("duration").toDouble();
 
