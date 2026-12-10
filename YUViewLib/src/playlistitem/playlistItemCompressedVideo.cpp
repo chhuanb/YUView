@@ -964,6 +964,8 @@ void playlistItemCompressedVideo::createPropertiesWidget()
   if (const auto index = vectorIndexOf(this->possibleDecoders, this->decoderEngine))
     ui.comboBoxDecoder->setCurrentIndex(static_cast<int>(index.value()));
 
+  this->updateDecoderAndStatisticsUI();
+
   // Connect signals/slots
   this->connect(ui.comboBoxDisplaySignal,
                 QOverload<int>::of(&QComboBox::currentIndexChanged),
@@ -1114,6 +1116,7 @@ void playlistItemCompressedVideo::allocateAndInitializeDecoders(const int displa
   }
 
   this->decodingEnabled = this->loadingDecoder->state() != decoder::DecoderState::Error;
+  this->updateDecoderAndStatisticsUI();
   if (!this->decodingEnabled)
   {
     DEBUG_COMPRESSED("Error allocating new decoder: " << loadingDecoder->decoderErrorString());
@@ -1158,17 +1161,17 @@ void playlistItemCompressedVideo::allocateAndInitializeDecoders(const int displa
 
 void playlistItemCompressedVideo::updateDecoderAndStatisticsUI()
 {
-  const auto uiNotAllocated = this->propertiesWidget.get() == nullptr;
-  if (uiNotAllocated)
+  if (!ui.created())
     return;
 
-  if (this->loadingDecoder)
+  const QSignalBlocker block(ui.comboBoxDisplaySignal);
+  ui.comboBoxDisplaySignal->clear();
+  if (this->decodingEnabled && this->loadingDecoder)
   {
-    QSignalBlocker block(ui.comboBoxDisplaySignal);
-    ui.comboBoxDisplaySignal->clear();
     ui.comboBoxDisplaySignal->addItems(this->loadingDecoder->getSignalNames());
     ui.comboBoxDisplaySignal->setCurrentIndex(this->loadingDecoder->getDecodeSignal());
   }
+  ui.comboBoxDisplaySignal->setEnabled(ui.comboBoxDisplaySignal->count() > 1);
 }
 
 void playlistItemCompressedVideo::fillStatisticList()
@@ -1387,16 +1390,23 @@ void playlistItemCompressedVideo::loadFrame(int  frameIdx,
 
 void playlistItemCompressedVideo::displaySignalComboBoxChanged(int idx)
 {
-  if (this->loadingDecoder && idx != this->loadingDecoder->getDecodeSignal())
+  if (this->loadingDecoder && idx >= 0 && idx != this->loadingDecoder->getDecodeSignal())
   {
     bool resetDecoder = false;
     this->loadingDecoder->setDecodeSignal(idx, resetDecoder);
-    this->cachingDecoder->setDecodeSignal(idx, resetDecoder);
+    if (this->cachingDecoder)
+    {
+      bool cachingResetNeeded = false;
+      this->cachingDecoder->setDecodeSignal(idx, cachingResetNeeded);
+      resetDecoder |= cachingResetNeeded;
+    }
+    this->displayComponent = this->loadingDecoder->getDecodeSignal();
 
     if (resetDecoder)
     {
       this->loadingDecoder->resetDecoder();
-      this->cachingDecoder->resetDecoder();
+      if (this->cachingDecoder)
+        this->cachingDecoder->resetDecoder();
 
       // Reset the decoded frame indices so that decoding of the current frame is triggered
       this->currentFrameIdx[0] = -1;
