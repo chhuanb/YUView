@@ -361,7 +361,7 @@ TEST(
   PixelFormatYUVTest,
   testBytesPerFrame_predefinedPixelFormatV210_shouldReturnCorrectNumberOfBytesButNoValuesPerComponent)
 {
-  for (int width = 48; width < 100; width++)
+  for (int width = 48; width < 100; width += 2)
   {
     int nrExpectedBytesPerFrame = 256;
     if (width > 48)
@@ -372,11 +372,13 @@ TEST(
     checkValidBytesPerFrameWithoutValuesPerComponent(
       PredefinedPixelFormat::V210, Size{width, 2}, nrExpectedBytesPerFrame);
   }
+
+  checkValidBytesPerFrameWithoutValuesPerComponent(PredefinedPixelFormat::V210, Size{48, 3}, 384);
 }
 
 TEST(PixelFormatYUVTest, testBytesPerFrame_predefinedPixelFormatV210InvalidSize_shouldReturnNothing)
 {
-  checkInvalidBytesPerFrame(PredefinedPixelFormat::V210, Size{1, 1});
+  checkInvalidBytesPerFrame(PredefinedPixelFormat::V210, Size{49, 2});
 }
 
 TEST(PixelFormatYUVTest, testBytesPerFrame_invalidPixelFormat_shouldReturnZero)
