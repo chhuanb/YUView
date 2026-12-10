@@ -208,7 +208,7 @@ SubsamplingFactors getSubsamplingFactors(const Subsampling subsampling)
   case Subsampling::YUV_444:
     return {};
   case Subsampling::YUV_422:
-    return {1, 2};
+    return {2, 1};
   case Subsampling::YUV_420:
     return {2, 2};
   case Subsampling::YUV_440:
