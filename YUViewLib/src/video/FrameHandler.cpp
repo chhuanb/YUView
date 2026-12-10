@@ -32,6 +32,8 @@
 
 #include "FrameHandler.h"
 
+#include <common/Functions.h>
+
 #include <QPainter>
 
 #include <common/FunctionsGui.h>
@@ -167,7 +169,7 @@ bool FrameHandler::loadCurrentImageFromFile(const QString &filePath)
   auto extension = QFileInfo(filePath).suffix().toLower();
   if (extension == "tga" || extension == "icb" || extension == "vda" || extension == "vst")
   {
-    auto image = dec::Targa::loadTgaFromFile(filePath.toStdString());
+    auto image = dec::Targa::loadTgaFromFile(functions::toFileSystemPath(filePath));
     if (!image)
       return false;
 

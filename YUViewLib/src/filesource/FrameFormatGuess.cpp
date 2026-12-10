@@ -182,10 +182,10 @@ FileInfoForGuess getFileInfoForGuessFromPath(const std::filesystem::path filePat
 {
   FileInfoForGuess fileInfoForGuess;
 
-  fileInfoForGuess.filename = filePath.filename().string();
+  fileInfoForGuess.filename = functions::fromFileSystemPath(filePath.filename()).toStdString();
   // Todo: This is not really correct. We only want the direct parents path and not the whole parent
   // path.
-  fileInfoForGuess.parentFolderName = filePath.parent_path().string();
+  fileInfoForGuess.parentFolderName = functions::fromFileSystemPath(filePath.parent_path()).toStdString();
 
   try
   {

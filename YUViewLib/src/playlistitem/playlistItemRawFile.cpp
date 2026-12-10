@@ -97,7 +97,7 @@ playlistItemRawFile::playlistItemRawFile(const QString &rawFilePath,
   this->prop.isFileSource          = true;
   this->prop.propertiesWidgetTitle = "Raw File Properties";
 
-  this->dataSource.openFile(std::filesystem::path(rawFilePath.toStdString()));
+  this->dataSource.openFile(functions::toFileSystemPath(rawFilePath));
 
   if (!this->dataSource.isOk())
   {
@@ -544,10 +544,9 @@ void playlistItemRawFile::createPropertiesWidget()
 
 void playlistItemRawFile::savePlaylist(QDomElement &root, const QDir &playlistDir) const
 {
-  QUrl fileURL(QString::fromStdString(dataSource.getAbsoluteFilePath()));
-  fileURL.setScheme("file");
-  auto relativePath =
-    playlistDir.relativeFilePath(QString::fromStdString(dataSource.getAbsoluteFilePath()));
+  const auto absolutePath = functions::fromFileSystemPath(dataSource.getAbsoluteFilePath());
+  const auto fileURL = QUrl::fromLocalFile(absolutePath);
+  const auto relativePath = playlistDir.relativeFilePath(absolutePath);
 
   auto d = YUViewDomElement(root.ownerDocument().createElement("playlistItemRawFile"));
 
@@ -704,7 +703,7 @@ void playlistItemRawFile::getSupportedFileExtensions(QStringList &allExtensions,
 void playlistItemRawFile::reloadItemSource()
 {
   // Reopen the file
-  this->dataSource.openFile(this->properties().name.toStdString());
+  this->dataSource.openFile(functions::toFileSystemPath(this->properties().name));
   if (!this->dataSource.isOk())
     // Opening the file failed.
     return;

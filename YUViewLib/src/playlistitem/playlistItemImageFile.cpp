@@ -90,8 +90,7 @@ void playlistItemImageFile::savePlaylist(QDomElement &root, const QDir &playlist
   const auto filename = this->properties().name;
 
   // Determine the relative path to the raw file. We save both in the playlist.
-  QUrl fileURL(filename);
-  fileURL.setScheme("file");
+  const auto fileURL = QUrl::fromLocalFile(filename);
   auto relativePath = playlistDir.relativeFilePath(filename);
 
   auto d = YUViewDomElement(root.ownerDocument().createElement("playlistItemImageFile"));

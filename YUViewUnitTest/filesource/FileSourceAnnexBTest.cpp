@@ -33,7 +33,41 @@
 #include <Testing.h>
 
 #include <TemporaryFile.h>
+#include <common/Functions.h>
 #include <filesource/FileSourceAnnexBFile.h>
+#include <filesource/FrameFormatGuess.h>
+
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
+#include <QUrl>
+
+TEST(FileSourceUnicodeTest, OpensAndRoundTripsRawVideoPath)
+{
+  const QTemporaryDir temp;
+  ASSERT_TRUE(temp.isValid());
+  const QDir directory(temp.path());
+  ASSERT_TRUE(directory.mkdir(QStringLiteral("\u4e2d\u6587")));
+  const auto path = directory.filePath(QStringLiteral("\u4e2d\u6587/\u56fe\u50cf_2x2.yuv"));
+  QFile writer(path);
+  ASSERT_TRUE(writer.open(QIODevice::WriteOnly));
+  const QByteArray samples(6, '\x42');
+  ASSERT_EQ(writer.write(samples), samples.size());
+  writer.close();
+
+  FileSource source;
+  ASSERT_TRUE(source.openFile(functions::toFileSystemPath(path)));
+  QByteArray read;
+  EXPECT_EQ(source.readBytes(read, 0, samples.size()), samples.size());
+  EXPECT_EQ(read, samples);
+  EXPECT_EQ(functions::fromFileSystemPath(source.getAbsoluteFilePath()), path);
+  const auto guessed = filesource::frameFormatGuess::getFileInfoForGuessFromPath(
+      source.getAbsoluteFilePath());
+  EXPECT_EQ(guessed.filename, QStringLiteral("\u56fe\u50cf_2x2.yuv").toStdString());
+  EXPECT_EQ(functions::getAbsPathFromAbsAndRel(directory.filePath("playlist.yuvplaylist"),
+                                              QUrl::fromLocalFile(path).toString(), QString()),
+            path);
+}
 
 namespace
 {

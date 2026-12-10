@@ -34,6 +34,7 @@
 
 #include <common/Typedef.h>
 
+#include <filesystem>
 #include <istream>
 #include <optional>
 #include <string_view>
@@ -59,6 +60,9 @@ QString getThemeFileName(QString themeName);
 // #backgroundColor, #activeColor, #inactiveColor, #highlightColor
 // The values to replace them by are returned in this order.
 QStringList getThemeColors(QString themeName);
+
+std::filesystem::path toFileSystemPath(const QString &path);
+QString fromFileSystemPath(const std::filesystem::path &path);
 
 QString getAbsPathFromAbsAndRel(const QString &currentPath,
                                 const QString &absolutePath,

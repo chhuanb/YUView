@@ -203,11 +203,7 @@ playlistItemCompressedVideo::playlistItemCompressedVideo(const QString      &com
   {
     // Open file
     DEBUG_COMPRESSED("Open annexB file");
-#ifdef Q_OS_WIN
-    const auto filePath = std::filesystem::path(compressedFilePath.toStdWString());
-#else
-    const auto filePath = std::filesystem::path(compressedFilePath.toStdString());
-#endif
+    const auto filePath = functions::toFileSystemPath(compressedFilePath);
     this->inputFileAnnexBLoading = std::make_unique<FileSourceAnnexBFile>();
     if (!this->inputFileAnnexBLoading->openFile(filePath))
     {
@@ -383,8 +379,7 @@ void playlistItemCompressedVideo::savePlaylist(QDomElement &root, const QDir &pl
   auto filename = this->properties().name;
 
   // Determine the relative path to the HEVC file. We save both in the playlist.
-  QUrl fileURL(filename);
-  fileURL.setScheme("file");
+  const auto fileURL = QUrl::fromLocalFile(filename);
   auto relativePath = playlistDir.relativeFilePath(filename);
 
   YUViewDomElement d = root.ownerDocument().createElement("playlistItemCompressedVideo");

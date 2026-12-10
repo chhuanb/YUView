@@ -166,8 +166,7 @@ void playlistItemStatisticsFile::savePlaylist(QDomElement &root, const QDir &pla
 {
   // Determine the relative path to the YUV file-> We save both in the playlist.
   auto absolutePath = QFileInfo(this->prop.name).absoluteFilePath();
-  QUrl fileURL(absolutePath);
-  fileURL.setScheme("file");
+  const auto fileURL = QUrl::fromLocalFile(absolutePath);
   auto relativePath = playlistDir.relativeFilePath(absolutePath);
 
   YUViewDomElement d = root.ownerDocument().createElement("playlistItemStatisticsFile");

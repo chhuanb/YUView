@@ -2,7 +2,10 @@
 #include <filesource/FileSourceFFmpegFile.h>
 
 #include <QCoreApplication>
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QTemporaryDir>
 #include <QString>
 #include <gtest/gtest.h>
 
@@ -12,8 +15,14 @@ TEST(FFmpegRuntimeSmokeTest, DecodesPackagedMp4)
   if (fixture.isEmpty())
     GTEST_SKIP() << "No packaged FFmpeg fixture configured";
 
+  const QTemporaryDir temp;
+  ASSERT_TRUE(temp.isValid());
+  const QDir directory(temp.path());
+  ASSERT_TRUE(directory.mkdir(QStringLiteral("\u4e2d\u6587")));
+  const auto filename = directory.filePath(QStringLiteral("\u4e2d\u6587/\u89c6\u9891.mp4"));
+  ASSERT_TRUE(QFile::copy(fixture, filename));
   FileSourceFFmpegFile source;
-  ASSERT_TRUE(source.openFile(fixture, nullptr, nullptr, false));
+  ASSERT_TRUE(source.openFile(filename, nullptr, nullptr, false));
   EXPECT_EQ(source.getSequenceSizeSamples(), Size(32, 32));
 #ifdef Q_OS_WIN
   const auto libraries = source.getLibraryPaths();

@@ -202,8 +202,7 @@ void playlistItemImageFileSequence::savePlaylist(QDomElement &root, const QDir &
   for (int i = 0; i < imageFiles.length(); i++)
   {
     // Determine the relative path to the file. We save both in the playlist.
-    QUrl fileURL(imageFiles[i]);
-    fileURL.setScheme("file");
+    const auto fileURL = QUrl::fromLocalFile(imageFiles[i]);
     QString relativePath = playlistDir.relativeFilePath(imageFiles[i]);
 
     // Append the relative and absolute path to the file

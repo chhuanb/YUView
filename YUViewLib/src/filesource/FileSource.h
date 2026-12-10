@@ -76,7 +76,7 @@ public:
 
   virtual std::vector<InfoItem> getFileInfoList() const;
   std::optional<int64_t>        getFileSize() const;
-  std::string                   getAbsoluteFilePath() const;
+  std::filesystem::path         getAbsoluteFilePath() const;
   QFile                        *getQFile() { return &this->srcFile; }
   bool                          getAndResetFileChangedFlag();
 

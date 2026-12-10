@@ -48,6 +48,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QThread>
+#include <QUrl>
 
 namespace functions
 {
@@ -122,6 +123,24 @@ QStringList getThemeColors(QString themeName)
   return QStringList();
 }
 
+std::filesystem::path toFileSystemPath(const QString &path)
+{
+#ifdef Q_OS_WIN
+  return std::filesystem::path(path.toStdWString());
+#else
+  return std::filesystem::path(path.toStdString());
+#endif
+}
+
+QString fromFileSystemPath(const std::filesystem::path &path)
+{
+#ifdef Q_OS_WIN
+  return QString::fromStdWString(path.native());
+#else
+  return QString::fromStdString(path.native());
+#endif
+}
+
 // If you are loading a playlist and you have an absolute path and a relative path, this function
 // will return the absolute path (if a file with that absolute path exists) or convert the relative
 // path to an absolute one and return that (if that file exists). If neither exists the empty string
@@ -133,6 +152,10 @@ QString getAbsPathFromAbsAndRel(const QString &currentPath,
   QFileInfo checkAbsoluteFile(absolutePath);
   if (checkAbsoluteFile.exists())
     return absolutePath;
+
+  const auto localPath = QUrl(absolutePath).toLocalFile();
+  if (!localPath.isEmpty() && QFileInfo(localPath).isFile())
+    return localPath;
 
   QFileInfo plFileInfo(currentPath);
   auto      combinePath = QDir(plFileInfo.path()).filePath(relativePath);

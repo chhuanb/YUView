@@ -32,6 +32,8 @@
 
 #include "FileSourceFFmpegFile.h"
 
+#include <common/Functions.h>
+
 #include <QProgressDialog>
 #include <QSettings>
 #include <fstream>
@@ -245,7 +247,7 @@ ByteVector FileSourceFFmpegFile::getLhvCData()
     End
   };
 
-  std::ifstream inputFile(this->fileName.toStdString(), std::ios::binary);
+  std::ifstream inputFile(functions::toFileSystemPath(this->fileName), std::ios::binary);
   for (const auto searchPosition : {SearchPosition::Beginning, SearchPosition::End})
   {
     constexpr auto NR_SEARCH_BYTES = 5120;

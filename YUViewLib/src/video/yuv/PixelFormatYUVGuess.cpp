@@ -243,8 +243,8 @@ std::optional<PixelFormatYUV>
 checkSpecificFileExtensions(const GuessedFrameFormat &guessedFrameFormat,
                             const FileInfoForGuess   &fileInfo)
 {
-  const auto fileExtension =
-    functions::toLower(std::filesystem::path(fileInfo.filename).extension().string());
+  const auto path = functions::toFileSystemPath(QString::fromStdString(fileInfo.filename));
+  const auto fileExtension = functions::fromFileSystemPath(path.extension()).toLower();
 
   if (fileExtension == ".raw")
   {

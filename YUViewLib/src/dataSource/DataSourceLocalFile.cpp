@@ -32,6 +32,8 @@
 
 #include "DataSourceLocalFile.h"
 
+#include <common/Functions.h>
+
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
@@ -60,7 +62,7 @@ getLastWriteTime(const std::filesystem::path &filePath) noexcept
 DataSourceLocalFile::DataSourceLocalFile(const std::filesystem::path &filePath)
 {
   this->filePath = filePath;
-  this->file.open(this->filePath.string(), std::ios_base::in | std::ios_base::binary);
+  this->file.open(this->filePath, std::ios_base::in | std::ios_base::binary);
   if (this->isOk())
     this->lastWriteTime = getLastWriteTime(this->filePath);
 }
@@ -72,7 +74,7 @@ std::vector<InfoItem> DataSourceLocalFile::getInfoList() const
 
   std::vector<InfoItem> infoList;
   infoList.push_back(
-      InfoItem({"File Path", this->filePath.string(), "The absolute path of the local file"}));
+      InfoItem({"File Path", functions::fromFileSystemPath(this->filePath).toStdString(), "The absolute path of the local file"}));
   if (const auto size = this->getFileSize())
     infoList.push_back(InfoItem({"File Size", std::to_string(*size)}));
 
@@ -114,7 +116,7 @@ void DataSourceLocalFile::clearFileCache()
       CreateFile(file, GENERIC_READ, 0, NULL, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING, NULL);
   CloseHandle(hFile);
 
-  this->file.open(this->filePath.string(), std::ios_base::in | std::ios_base::binary);
+  this->file.open(this->filePath, std::ios_base::in | std::ios_base::binary);
 #endif
 }
 
@@ -132,7 +134,7 @@ bool DataSourceLocalFile::wasSourceModified() const
 void DataSourceLocalFile::reloadAndResetDataSource()
 {
   this->file.close();
-  this->file.open(this->filePath.string(), std::ios_base::in | std::ios_base::binary);
+  this->file.open(this->filePath, std::ios_base::in | std::ios_base::binary);
   if (this->isOk())
     this->lastWriteTime = getLastWriteTime(this->filePath);
 }

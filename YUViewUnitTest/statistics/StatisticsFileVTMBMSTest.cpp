@@ -35,6 +35,9 @@
 #include "CheckFunctions.h"
 
 #include <TemporaryFile.h>
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
 #include <statistics/StatisticsFileVTMBMS.h>
 
 namespace
@@ -226,9 +229,16 @@ TEST(StatisticsFileVTMBMS, parsesLegacyHeaderAndFinalLineWithoutNewline)
     "# Block Statistic Type: MergeFlag; Flag\r\n"
     "BlockStat: POC 0 @(0, 0) [32x32] MergeFlag=0\r\n"
     "BlockStat: POC  2 @(32, 0) [32x32] MergeFlag = 1";
-  yuviewTest::TemporaryFile source(ByteVector(data.begin(), data.end()));
+  const QTemporaryDir temp;
+  ASSERT_TRUE(temp.isValid());
+  const auto path = QDir(temp.path()).filePath(QStringLiteral("\u7edf\u8ba1.vtmbmsstats"));
+  QFile source(path);
+  ASSERT_TRUE(source.open(QIODevice::WriteOnly));
+  ASSERT_EQ(source.write(data.data(), data.size()), data.size());
+  source.close();
+
   stats::StatisticsData stats;
-  stats::StatisticsFileVTMBMS file(QString::fromStdString(source.getFilePathString()), stats);
+  stats::StatisticsFileVTMBMS file(path, stats);
   EXPECT_EQ(stats.getFrameSize(), Size(64, 32));
   ASSERT_EQ(stats.getStatisticsTypes().size(), size_t(1));
   std::atomic_bool cancelled{false};

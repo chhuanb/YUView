@@ -32,6 +32,8 @@
 
 #include "FileSource.h"
 
+#include <common/Functions.h>
+
 #include <common/Formatting.h>
 #include <common/Typedef.h>
 
@@ -64,11 +66,7 @@ bool FileSource::openFile(const std::filesystem::path &filePath)
   if (this->isFileOpened && this->srcFile.isOpen())
     this->srcFile.close();
 
-#ifdef Q_OS_WIN
-  this->srcFile.setFileName(QString::fromStdWString(filePath.wstring()));
-#else
-  this->srcFile.setFileName(QString::fromStdString(filePath.string()));
-#endif
+  this->srcFile.setFileName(functions::fromFileSystemPath(filePath));
   this->isFileOpened = this->srcFile.open(QIODevice::ReadOnly);
   if (!this->isFileOpened)
     return false;
@@ -119,11 +117,11 @@ std::vector<InfoItem> FileSource::getFileInfoList() const
 
   // For now we still use the QFileInfo. There is no easy cross platform formatting
   // for the std::filesystem::file_time_type. This is added in C++ 20.
-  QFileInfo fileInfo(QString::fromStdString(this->fullFilePath.string()));
+  QFileInfo fileInfo(this->srcFile.fileName());
 
   std::vector<InfoItem> infoList;
 
-  infoList.emplace_back("File Path", this->fullFilePath.string());
+  infoList.emplace_back("File Path", this->srcFile.fileName().toStdString());
 #if QT_VERSION < QT_VERSION_CHECK(5, 10, 0)
   const auto createdtime = this->fileInfo.created().toString("yyyy-MM-dd hh:mm:ss");
 #else
@@ -155,9 +153,9 @@ std::optional<int64_t> FileSource::getFileSize() const
   }
 }
 
-std::string FileSource::getAbsoluteFilePath() const
+std::filesystem::path FileSource::getAbsoluteFilePath() const
 {
-  return this->isFileOpened ? this->fullFilePath.string() : "";
+  return this->isFileOpened ? this->fullFilePath : std::filesystem::path{};
 }
 
 bool FileSource::getAndResetFileChangedFlag()
@@ -173,9 +171,9 @@ void FileSource::updateFileWatchSetting()
   // The addPath/removePath functions will do nothing if called twice for the same file.
   QSettings settings;
   if (settings.value("WatchFiles", true).toBool())
-    fileWatcher.addPath(QString::fromStdString(this->fullFilePath.string()));
+    fileWatcher.addPath(this->srcFile.fileName());
   else
-    fileWatcher.removePath(QString::fromStdString(this->fullFilePath.string()));
+    fileWatcher.removePath(this->srcFile.fileName());
 }
 
 void FileSource::clearFileCache()
