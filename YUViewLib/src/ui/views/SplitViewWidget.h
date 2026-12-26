@@ -201,6 +201,7 @@ protected:
   QAction                       actionSeparateViewLink;
   QAction                       actionSeparateViewPlaybackBoth;
   QAction                       actionZoomBox;
+  QAction                       actionShowFilePaths;
   QAction                       actionFullScreen;
 
   void         updateMouseTracking();
@@ -340,6 +341,7 @@ protected:
   QStringPair determineItemNamesToDraw(playlistItem *item1, playlistItem *item2);
   void        drawItemPathAndName(QPainter *painter, int posX, int width, QString path);
   bool        drawItemPathAndNameEnabled{true};
+  void setShowFilePaths(bool show);
 
   // Everything related to drawing tests
   QPointer<QProgressDialog> testProgressDialog;

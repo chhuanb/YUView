@@ -149,7 +149,7 @@ void splitViewWidget::updateSettings()
     splittingLineStyle = SOLID_LINE;
 
   zoomBoxBackgroundColor     = settings.value(paletteBackgroundColorSettingsTag).value<QColor>();
-  drawItemPathAndNameEnabled = settings.value("ShowFilePathInSplitMode", true).toBool();
+  setShowFilePaths(settings.value("ShowFilePathInSplitMode", true).toBool());
 
   // Something about how we draw might have been changed
   update();
@@ -1904,6 +1904,12 @@ void splitViewWidget::onSwipeDown()
   playlist->selectPreviousItem();
 }
 
+void splitViewWidget::setShowFilePaths(bool show)
+{
+  drawItemPathAndNameEnabled = show;
+  actionShowFilePaths.setChecked(show);
+}
+
 void splitViewWidget::createMenuActions()
 {
   const bool menuActionsCreatedYet = bool(this->actionSplitViewGroup);
@@ -1929,6 +1935,20 @@ void splitViewWidget::createMenuActions()
       action.setEnabled(false);
     connect(&action, &QAction::triggered, this, func);
   };
+
+  actionShowFilePaths.setText(tr("Show File Paths"));
+  actionShowFilePaths.setCheckable(true);
+  actionShowFilePaths.setChecked(drawItemPathAndNameEnabled);
+  connect(&actionShowFilePaths, &QAction::triggered, this, [this](bool show) {
+    QSettings().setValue("ShowFilePathInSplitMode", show);
+    setShowFilePaths(show);
+    update();
+    if (const auto other = getOtherWidget())
+    {
+      other->setShowFilePaths(show);
+      other->update();
+    }
+  });
 
   using Checkable = bool;
   using Checked   = bool;
@@ -2327,6 +2347,7 @@ void splitViewWidget::addMenuActions(QMenu *menu)
   for (int i = 0; i < 3; i++)
     splitViewMenu->addAction(&actionSplitView[i]);
   splitViewMenu->setToolTipsVisible(true);
+  menu->addAction(&actionShowFilePaths);
 
   auto drawGridMenu = menu->addMenu("Draw Grid");
   for (auto &action : this->actionGrid)
