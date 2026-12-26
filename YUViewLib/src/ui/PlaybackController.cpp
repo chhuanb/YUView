@@ -34,6 +34,7 @@
 
 #include <QSettings>
 #include <algorithm>
+#include <limits>
 
 #include <common/EnumMapper.h>
 #include <common/FunctionsGui.h>
@@ -170,7 +171,7 @@ void PlaybackController::setRepeatModeAndUpdateIcons(const RepeatMode mode)
 void PlaybackController::on_stopButton_clicked()
 {
   this->pausePlayback();
-  this->setCurrentFrameAndUpdate(0);
+  this->setCurrentFrameAndUpdate(this->ui.frameSlider->minimum());
 }
 
 void PlaybackController::on_playPauseButton_clicked()
@@ -194,10 +195,12 @@ void PlaybackController::on_playPauseButton_clicked()
   else
   {
     DEBUG_PLAYBACK("PlaybackController::on_playPauseButton_clicked Start");
+    if (this->anyItemIndexedByFrame() && !this->ui.frameSlider->isEnabled())
+      return;
     if (this->currentFrameIdx >= this->ui.frameSlider->maximum() &&
-        this->repeatMode == RepeatMode::Off)
+        (this->repeatMode == RepeatMode::Off || this->splitViewPrimary->hasFrameComparison()))
     {
-      if (!this->playlist->hasNextItem())
+      if (this->splitViewPrimary->hasFrameComparison() || !this->playlist->hasNextItem())
         this->setCurrentFrameAndUpdate(this->ui.frameSlider->minimum());
     }
 
@@ -353,8 +356,10 @@ void PlaybackController::currentSelectedItemsChanged(playlistItem *item1,
 
     this->updateFrameRange();
 
-    if (!chageByPlayback && continuePlayback &&
-        this->currentFrameIdx >= this->ui.frameSlider->maximum())
+    if (this->currentFrameIdx < this->ui.frameSlider->minimum() ||
+        this->currentFrameIdx > this->ui.frameSlider->maximum() ||
+        (!chageByPlayback && continuePlayback &&
+         this->currentFrameIdx == this->ui.frameSlider->maximum()))
       // The user changed this but we want playback to continue. Unfortunately the new selected
       // sequence does not have as many frames as the previous one. So we start playback at the
       // start.
@@ -471,30 +476,51 @@ void PlaybackController::updatePlayPauseButtonIcon()
 
 void PlaybackController::updateFrameRange()
 {
-  indexRange range(-1, -1);
+  const bool comparing = splitViewPrimary->hasFrameComparison();
+  std::optional<std::pair<int64_t, int64_t>> commonRange;
   for (auto item : playbackItems())
   {
-    if (!item || !item->properties().isIndexedByFrame())
+    if (!item || !item->properties().isIndexedByFrame() || splitViewPrimary->hasPinnedFrame(item))
       continue;
+
     const auto itemRange = item->properties().startEndRange;
-    if (range == indexRange(-1, -1))
-      range = itemRange;
+    if (itemRange.first < 0 || itemRange.second < itemRange.first)
+    {
+      commonRange = std::nullopt;
+      break;
+    }
+
+    const auto offset = int64_t(splitViewPrimary->frameOffsetFor(item));
+    const auto first = itemRange.first - offset;
+    const auto last = itemRange.second - offset;
+    if (!commonRange)
+      commonRange = std::pair{first, last};
     else
     {
-      range.first = std::min(range.first, itemRange.first);
-      range.second = std::min(range.second, itemRange.second);
+      commonRange->first = comparing ? std::max(commonRange->first, first)
+                                     : std::min(commonRange->first, first);
+      commonRange->second = std::min(commonRange->second, last);
     }
+  }
+
+  indexRange range(-1, -1);
+  if (commonRange)
+  {
+    const auto first = std::max<int64_t>(0, commonRange->first);
+    const auto last = std::min<int64_t>(std::numeric_limits<int>::max(), commonRange->second);
+    if (first <= last)
+      range = {static_cast<int>(first), static_cast<int>(last)};
   }
 
   this->enableControls(true);
   const QSignalBlocker blocker1(this->ui.frameSpinBox);
   const QSignalBlocker blocker2(this->ui.frameSlider);
-  this->ui.frameSlider->setEnabled(range !=
-                                   indexRange(-1, -1)); // Disable slider if range == (-1,-1)
-  this->ui.frameSlider->setMaximum(range.second);
-  this->ui.frameSlider->setMinimum(range.first);
-  this->ui.frameSpinBox->setMinimum(range.first);
-  this->ui.frameSpinBox->setMaximum(range.second);
+  this->ui.frameSlider->setRange(range.first, range.second);
+  this->ui.frameSpinBox->setRange(range.first, range.second);
+  const bool hasRange = range.first >= 0;
+  this->ui.frameSlider->setEnabled(hasRange);
+  this->ui.frameSpinBox->setEnabled(hasRange);
+  this->ui.frameSlider->setToolTip(comparing && !hasRange ? tr("No common playback frames") : QString());
 
   DEBUG_PLAYBACK("PlaybackController::updateFrameRange - new range %d-%d",
                  this->frameSlider->minimum(),
@@ -604,6 +630,9 @@ void PlaybackController::enableControls(bool enable)
 
 std::optional<int> PlaybackController::getNextFrameIndexInCurrentItem()
 {
+  if (!this->ui.frameSlider->isEnabled())
+    return {};
+
   const auto isSliderAtEnd = this->currentFrameIdx >= this->ui.frameSlider->maximum();
 
   if (isSliderAtEnd || !this->anyItemIndexedByFrame())
@@ -642,6 +671,8 @@ void PlaybackController::timerEvent(QTimerEvent *event)
 
   if (auto nextFrameIdx = this->getNextFrameIndexInCurrentItem())
     this->goToNextFrame(*nextFrameIdx);
+  else if (this->splitViewPrimary->hasFrameComparison())
+    this->pausePlayback();
   else
     this->goToNextItem();
 }
@@ -664,6 +695,8 @@ void PlaybackController::currentSelectedItemsDoubleBufferLoad(int)
 
 bool PlaybackController::setCurrentFrameAndUpdate(int frame, bool updateView)
 {
+  if (this->splitViewPrimary->hasFrameComparison())
+    frame = std::clamp(frame, this->ui.frameSlider->minimum(), this->ui.frameSlider->maximum());
   if (frame == this->currentFrameIdx)
     return false;
   if (!this->anyItemIndexedByFrame())
@@ -712,8 +745,7 @@ PlaylistTreeWidget::SelectedItems PlaybackController::playbackItems() const
     return {};
 
   auto items = playlist->getSelectedItems();
-  // The first two selections also drive the existing single and side-by-side modes.
-  const int count = std::max(2, splitViewPrimary->loadedItemCount());
+  const int count = splitViewPrimary->loadedItemCount();
   std::fill(items.begin() + count, items.end(), nullptr);
   auto followingItems = items;
   for (auto &item : followingItems)

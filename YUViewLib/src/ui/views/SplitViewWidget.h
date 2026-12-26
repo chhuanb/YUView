@@ -107,6 +107,8 @@ public:
   int visibleItemCount() const;
   int loadedItemCount() const;
   bool hasPinnedFrame(const playlistItem *item) const;
+  bool hasFrameComparison() const;
+  int frameOffsetFor(const playlistItem *item) const;
 
   /// The settings have changed. Reload all settings that affects this widget.
   void updateSettings() override;
@@ -291,8 +293,11 @@ protected:
   playlistItem *splitItemAt(const QPoint &point) const;
   const splitViewWidget *frameSelectionOwner() const;
   int frameFor(const playlistItem *item) const;
+  int frameFor(const playlistItem *item, int playbackFrame) const;
+  void setFrameOffset(playlistItem *item, int offset);
   void setPinnedFrame(playlistItem *item, std::optional<int> frame);
   QHash<int, int> pinnedFrames;
+  QHash<int, int> frameOffsets;
 
   struct ItemZoom
   {
