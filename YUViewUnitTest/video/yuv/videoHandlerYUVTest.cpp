@@ -159,4 +159,54 @@ TEST(videoHandlerYUVTest, testCalculateDifference_444Planar_sameInput_shouldRetu
   EXPECT_FALSE(differenceInfoList.isEmpty());
 }
 
+TEST(videoHandlerYUVTest, comparesPlanar420WithInterleavedChroma)
+{
+  const auto luma = TEST_DATA_YUV_444_4x4.left(16);
+  const auto planar = luma + QByteArray::fromHex("1011121320212223");
+  const auto changed = luma + QByteArray::fromHex("141112132021222a");
+  const auto compare = [](const PlanarPixelFormat &firstFormat, const QByteArray &firstData,
+                          const PlanarPixelFormat &secondFormat, const QByteArray &secondData)
+  {
+    videoHandlerYUV first;
+    first.setFrameSize({4, 4});
+    first.setPixelFormatYUV(firstFormat);
+    videoHandlerDataLoadingTest firstLoader(&first);
+    firstLoader.addExpectedLoadingRequests({0, firstData});
+
+    videoHandlerYUV second;
+    second.setFrameSize({4, 4});
+    second.setPixelFormatYUV(secondFormat);
+    videoHandlerDataLoadingTest secondLoader(&second);
+    secondLoader.addExpectedLoadingRequests({0, secondData});
+
+    QList<InfoItem> info;
+    auto image = first.calculateDifference(&second, 0, 0, info, 1, false);
+    return std::make_pair(image, info);
+  };
+
+  const PlanarPixelFormat planarFormat({.subsampling = Subsampling::YUV_420});
+  const auto positive = compare(planarFormat, changed, planarFormat, planar);
+  const auto negative = compare(planarFormat, planar, planarFormat, changed);
+  ASSERT_FALSE(positive.first.isNull());
+  ASSERT_FALSE(negative.first.isNull());
+
+  for (const auto order : {PlaneOrder::YUV, PlaneOrder::YVU})
+  {
+    const bool uv = order == PlaneOrder::YUV;
+    const PlanarPixelFormat interleaved({.subsampling = Subsampling::YUV_420,
+                                         .planeOrder = order,
+                                         .uvPlanesInterleaved = true});
+    const auto matching = luma + QByteArray::fromHex(uv ? "1020112112221323" : "2010211122122313");
+    const auto modified = luma + QByteArray::fromHex(uv ? "142011211222132a" : "2014211122122a13");
+
+    expectDifferenceImageToBeZero(compare(interleaved, matching, planarFormat, planar).first);
+    const auto first = compare(interleaved, modified, planarFormat, planar);
+    const auto second = compare(planarFormat, planar, interleaved, modified);
+    EXPECT_EQ(first.first, positive.first);
+    EXPECT_EQ(first.second, positive.second);
+    EXPECT_EQ(second.first, negative.first);
+    EXPECT_EQ(second.second, negative.second);
+  }
+}
+
 } // namespace video::yuv::test

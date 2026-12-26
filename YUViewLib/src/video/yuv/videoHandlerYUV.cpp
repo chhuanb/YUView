@@ -3872,27 +3872,32 @@ QImage videoHandlerYUV::calculateDifference(FrameHandler    *item2,
       return QImage();
   }
 
-  // Current item
-  const auto isSrcYUVFormat = (srcPixelFormat.getPlanarFormat()->planeOrder == PlaneOrder::YUV ||
-                               srcPixelFormat.getPlanarFormat()->planeOrder == PlaneOrder::YUVA);
-  const unsigned char *restrict srcY1 = (unsigned char *)currentFrameRawData.data();
-  const unsigned char *restrict srcU1 = isSrcYUVFormat
-                                          ? srcY1 + componentSize[0].luma
-                                          : srcY1 + componentSize[0].luma + componentSize[0].chroma;
-  const unsigned char *restrict srcV1 = isSrcYUVFormat
-                                          ? srcY1 + componentSize[0].luma + componentSize[0].chroma
-                                          : srcY1 + componentSize[0].luma;
-  // The other item
-  const auto isItem2YUVFormat =
-    (yuvItem2->srcPixelFormat.getPlanarFormat()->planeOrder == PlaneOrder::YUV ||
-     yuvItem2->srcPixelFormat.getPlanarFormat()->planeOrder == PlaneOrder::YUVA);
-  const unsigned char *restrict srcY2 = (unsigned char *)yuvItem2->currentFrameRawData.data();
-  const unsigned char *restrict srcU2 = isItem2YUVFormat
-                                          ? srcY2 + componentSize[1].luma
-                                          : srcY2 + componentSize[1].luma + componentSize[1].chroma;
-  const unsigned char *restrict srcV2 = isItem2YUVFormat
-                                          ? srcY2 + componentSize[1].luma + componentSize[1].chroma
-                                          : srcY2 + componentSize[1].luma;
+  struct ChromaLayout
+  {
+    const unsigned char *data;
+    int64_t uByteOffset;
+    int64_t vByteOffset;
+    int uSampleOffset;
+    int vSampleOffset;
+    int sampleStride;
+  };
+
+  const auto getChromaLayout = [](const unsigned char *luma,
+                                  const PixelFormatYUV &format,
+                                  const PixelFormatYUV::BytesPerComponent &size) -> ChromaLayout
+  {
+    const auto planar = format.getPlanarFormat();
+    const bool uFirst = planar->planeOrder == PlaneOrder::YUV ||
+                        planar->planeOrder == PlaneOrder::YUVA;
+    const auto *chroma = luma + size.luma;
+    if (planar->uvPlanesInterleaved)
+      return {chroma, 0, 0, uFirst ? 0 : 1, uFirst ? 1 : 0, format.hasAlpha() ? 3 : 2};
+    return {chroma, uFirst ? 0 : size.chroma, uFirst ? size.chroma : 0, 0, 0, 1};
+  };
+
+  const auto *srcY1 = reinterpret_cast<const unsigned char *>(currentFrameRawData.constData());
+  const auto *srcY2 =
+    reinterpret_cast<const unsigned char *>(yuvItem2->currentFrameRawData.constData());
 
   const auto outputComponentSize = tmpDiffYUVFormat.bytesPerFramePerComponent(outputSize);
   if (!outputComponentSize)
@@ -3918,8 +3923,10 @@ QImage videoHandlerYUV::calculateDifference(FrameHandler    *item2,
   // Luma
   for (int idx = 0; idx < outputSize.area(); idx++)
   {
-    auto val1 = getValue(srcY1, idx, this->srcPixelFormat);
-    auto val2 = getValue(srcY2, idx, yuvItem2->srcPixelFormat);
+    const int x = idx % outputSize.width;
+    const int y = idx / outputSize.width;
+    auto val1 = getValue(srcY1, y * frameSize.width + x, this->srcPixelFormat);
+    auto val2 = getValue(srcY2, y * yuvItem2->frameSize.width + x, yuvItem2->srcPixelFormat);
 
     val1 = val1 << bitDepthScale[0];
     val2 = val2 << bitDepthScale[1];
@@ -3936,12 +3943,24 @@ QImage videoHandlerYUV::calculateDifference(FrameHandler    *item2,
   // Chroma is absent in monochrome frames.
   const auto chromaSize = tmpDiffYUVFormat.getChromaSize(outputSize);
   const auto chromaSamples = chromaSize ? chromaSize->area() : 0;
+  const auto chroma1 = getChromaLayout(srcY1, this->srcPixelFormat, componentSize[0]);
+  const auto chroma2 = getChromaLayout(srcY2, yuvItem2->srcPixelFormat, componentSize[1]);
+  const auto sourceChromaSize1 = this->srcPixelFormat.getChromaSize(frameSize);
+  const auto sourceChromaSize2 = yuvItem2->srcPixelFormat.getChromaSize(yuvItem2->frameSize);
   for (int idx = 0; idx < chromaSamples; idx++)
   {
-    auto valU1 = getValue(srcU1, idx, this->srcPixelFormat);
-    auto valU2 = getValue(srcU2, idx, yuvItem2->srcPixelFormat);
-    auto valV1 = getValue(srcV1, idx, this->srcPixelFormat);
-    auto valV2 = getValue(srcV2, idx, yuvItem2->srcPixelFormat);
+    const int x = idx % chromaSize->width;
+    const int y = idx / chromaSize->width;
+    const int sample1 = (y * sourceChromaSize1->width + x) * chroma1.sampleStride;
+    const int sample2 = (y * sourceChromaSize2->width + x) * chroma2.sampleStride;
+    auto valU1 = getValue(chroma1.data + chroma1.uByteOffset,
+                          sample1 + chroma1.uSampleOffset, this->srcPixelFormat);
+    auto valU2 = getValue(chroma2.data + chroma2.uByteOffset,
+                          sample2 + chroma2.uSampleOffset, yuvItem2->srcPixelFormat);
+    auto valV1 = getValue(chroma1.data + chroma1.vByteOffset,
+                          sample1 + chroma1.vSampleOffset, this->srcPixelFormat);
+    auto valV2 = getValue(chroma2.data + chroma2.vByteOffset,
+                          sample2 + chroma2.vSampleOffset, yuvItem2->srcPixelFormat);
 
     valU1 = valU1 << bitDepthScale[0];
     valV1 = valV1 << bitDepthScale[0];
